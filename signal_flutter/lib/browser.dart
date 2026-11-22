@@ -13,6 +13,7 @@ abstract class SignalBrowser {
   Future<void> copy(String value);
   void setDirty(bool value);
   void reload();
+  void openAbout();
   void listen({
     required void Function(bool) connectivity,
     required VoidCallback activity,

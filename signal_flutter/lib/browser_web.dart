@@ -76,6 +76,11 @@ class WebSignalBrowser implements SignalBrowser {
   @override
   void setDirty(bool value) => _setDirty(value.toJS);
   @override
+  void openAbout() {
+    web.window.open('/about.html', '_blank', 'noopener');
+  }
+
+  @override
   void reload() {
     _setDirty(false.toJS);
     web.window.location.reload();

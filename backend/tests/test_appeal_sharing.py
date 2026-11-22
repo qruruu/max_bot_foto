@@ -82,7 +82,8 @@ def test_sitemap_discovers_public_html_pages_and_immediately_removes_unpublished
         assert response.headers["content-type"].startswith("application/xml")
         assert "no-store" in response.headers["cache-control"]
         urls = [node.text for node in ElementTree.fromstring(response.content).findall("{*}url/{*}loc")]
-        assert urls == ["https://signal.example/", f"https://signal.example/a/{shared.id}"]
+        assert urls == ["https://signal.example/", "https://signal.example/about.html",
+                        f"https://signal.example/a/{shared.id}"]
         assert "private-" not in response.text and "untrusted-host" not in response.text
         shared.is_public = False
         db.commit()

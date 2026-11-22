@@ -20,12 +20,13 @@ def public_sitemap():
     origin = public_origin()
     root = Element("urlset", xmlns=SITEMAP_NAMESPACE)
     SubElement(SubElement(root, "url"), "loc").text = origin + "/"
+    SubElement(SubElement(root, "url"), "loc").text = origin + "/about.html"
     with control_session() as db:
         public_available(db)
-        # At most 50,000 URLs per sitemap, including the home page. Fetch IDs only:
+        # At most 50,000 URLs, including home and about. Fetch IDs only:
         # no contacts, internal notes, photo blobs, or unpublished response content.
         ids = db.scalars(select(CitizenAppeal.id).where(*public_conditions())
-                         .order_by(CitizenAppeal.id.desc()).limit(49_999))
+                         .order_by(CitizenAppeal.id.desc()).limit(49_998))
         for appeal_id in ids:
             SubElement(SubElement(root, "url"), "loc").text = f"{origin}/a/{appeal_id}"
     return Response(tostring(root, encoding="utf-8", xml_declaration=True),

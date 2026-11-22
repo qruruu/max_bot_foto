@@ -33,6 +33,8 @@ class MemoryBrowser implements SignalBrowser {
   @override
   void reload() {}
   @override
+  void openAbout() {}
+  @override
   void listen({
     required void Function(bool) connectivity,
     required VoidCallback activity,

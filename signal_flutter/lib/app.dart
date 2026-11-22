@@ -112,6 +112,12 @@ class _SignalHomeState extends State<SignalHome> {
                                 ),
                               ),
                               const SizedBox(width: 12),
+                              IconButton(
+                                tooltip: 'О сервисе «Сигнал»',
+                                onPressed: c.browser.openAbout,
+                                icon: const Icon(Icons.info_outline, size: 20),
+                                color: muted,
+                              ),
                               Expanded(
                                 child: Align(
                                   alignment: Alignment.centerRight,
