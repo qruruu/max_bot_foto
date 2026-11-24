@@ -17,4 +17,5 @@ FROM nginx:1.27-alpine
 COPY frontend/nginx-security-*.conf frontend/nginx-usage-http.conf /etc/nginx/snippets/
 COPY frontend/nginx-citizens.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/build/web /usr/share/nginx/html
+COPY frontend/public/appeal-detail.css frontend/public/appeal-detail.js /usr/share/nginx/html/
 EXPOSE 80
