@@ -95,6 +95,11 @@ def test_database_connections_are_released_before_slow_file_transfer(monkeypatch
     "/org/00000000-0000-0000-0000-000000000000/api/photos/{}/preview",
     "/api/inspection/organizations/00000000-0000-0000-0000-000000000000/photos/{}/preview",
     "/org/00000000-0000-0000-0000-000000000000/api/appeals/1/attachments/00000000-0000-0000-0000-{:012x}",
+    "/org/00000000-0000-0000-0000-000000000000/api/appeals/1/files/00000000-0000-0000-0000-{:012x}",
+    "/api/platform/appeals/1/files/00000000-0000-0000-0000-{:012x}",
+    "/org/00000000-0000-0000-0000-000000000000/api/appeals/shared-view/1/files/00000000-0000-0000-0000-{:012x}",
+    "/api/inspection/organizations/00000000-0000-0000-0000-000000000000/appeals/1/files/00000000-0000-0000-0000-{:012x}",
+    "/api/inspection/shared-appeals/1/files/00000000-0000-0000-0000-{:012x}",
 ])
 def test_large_preview_burst_leaves_worker_threads_for_active_requests(monkeypatch, tmp_path, path):
     engine = create_engine(
