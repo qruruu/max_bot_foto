@@ -3,6 +3,7 @@ import os
 import warnings
 from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pillow_heif import register_heif_opener
@@ -61,16 +62,50 @@ def analysis_jpeg(path: Path) -> bytes:
 
 
 def media_path(photo_id: int, preview: bool = False) -> Path:
-    folder = settings().data_dir / ("previews" if preview else "spool")
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"{photo_id}{'.jpg' if preview else '.original'}"
+    data_dir = settings().data_dir
+    path = preview_path(data_dir, photo_id) if preview else data_dir / "spool" / f"{photo_id}.original"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def preview_path(data_dir: Path, photo_id: int) -> Path:
+    path = data_dir / "previews" / f"{photo_id}.webp"
+    return path if path.is_file() else path.with_suffix(".jpg")
+
+
+def preview_media_type(path: Path) -> str:
+    return "image/webp" if path.suffix == ".webp" else "image/jpeg"
+
+
+def preview_webp(image: Image.Image) -> bytes:
+    with BytesIO() as output:
+        image.save(output, format="WEBP", quality=85, method=4)
+        return output.getvalue()
 
 
 def write_preview(photo_id: int, original: Path):
-    target = media_path(photo_id, preview=True)
-    temp = target.with_suffix(".tmp")
-    analysis_image(original, 1400).save(temp, format="JPEG", quality=88)
-    os.replace(temp, target)
+    target = media_path(photo_id, preview=True).with_suffix(".webp")
+    write_preview_bytes(target, preview_webp(analysis_image(original, 1400)))
+
+
+def write_preview_bytes(target: Path, content: bytes, *, replace: bool = True):
+    with NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False) as temp:
+        try:
+            path = Path(temp.name)
+            temp.write(content)
+            temp.flush()
+            os.fsync(temp.fileno())
+            if replace:
+                os.replace(path, target)
+            else:
+                os.link(path, target)
+        finally:
+            path.unlink(missing_ok=True)
+    directory = os.open(target.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def digest_file(path: Path) -> str:

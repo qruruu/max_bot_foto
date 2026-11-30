@@ -75,7 +75,7 @@ from app.integration_access import IntegrationAccess
 from app.integration_access import router as integration_keys_router
 from app.integration_api import router as integration_router
 from app.integrations import YandexDisk, safe_url
-from app.media import media_path
+from app.media import media_path, preview_media_type
 from app.models import (
     Audit,
     Chat,
@@ -529,7 +529,7 @@ def preview(photo_id: int, db: Db, user: PhotosReader):
     path = media_path(photo_id, preview=True)
     if not path.is_file():
         raise HTTPException(404, "Превью пока недоступно")
-    return FileResponse(path, media_type="image/jpeg")
+    return FileResponse(path, media_type=preview_media_type(path))
 
 
 @app.get("/api/photos/{photo_id}/next")

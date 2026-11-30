@@ -45,7 +45,7 @@ from app.day_verification import confirmed_condition
 from app.db import database_engine
 from app.domain import audit, now
 from app.inspection_auth import InspectorUser, inspector_dict, lock_inspector
-from app.media import media_path
+from app.media import media_path, preview_media_type
 from app.models import (
     AppealAttachment,
     AppealFile,
@@ -579,7 +579,8 @@ def get_inspection_download(organization_id: UUID, token: str, request: Request,
         with tenant_reader(db, user, organization_id) as tenant:
             if inspection_photo_ids(tenant, selection.ids) != set(selection.ids):
                 raise HTTPException(404, "Одна из фотографий недоступна")
-            files = [(f"photo-{id}.jpg", media_path(id, preview=True)) for id in selection.ids]
+            previews = (media_path(id, preview=True) for id in selection.ids)
+            files = [(f"photo-{path.name}", path) for path in previews]
             if any(not path.is_file() for _, path in files):
                 raise HTTPException(404, "Одно из превью недоступно")
         return PhotoArchiveResponse(files, lease, single=files[0] if len(files) == 1 else None,
@@ -613,7 +614,7 @@ def photo_preview(organization_id: UUID, photo_id: int, db: Db, user: InspectorU
         path = media_path(photo_id, True)
         if not path.is_file():
             raise HTTPException(404, "Превью временно недоступно")
-        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+        return FileResponse(path, media_type=preview_media_type(path), headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/organizations/{organization_id}/photos/{photo_id}/navigation")

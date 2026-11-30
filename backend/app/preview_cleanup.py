@@ -48,7 +48,7 @@ def remove_missing_preview(photo_id: int):
         if not photo or photo.preview_removed_at is None:
             return
         preview = media_path(photo.id, preview=True)
-        preview.unlink(missing_ok=True)
-        preview.with_suffix(".tmp").unlink(missing_ok=True)
+        for suffix in (".jpg", ".webp", ".tmp"):
+            preview.with_suffix(suffix).unlink(missing_ok=True)
         audit(db, None, "PHOTO_PREVIEW_CLEANED", "photo", photo.id, None, {"preview_removed": True})
         db.commit()

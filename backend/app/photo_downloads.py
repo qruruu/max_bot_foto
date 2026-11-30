@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, load_only
 
 from app.auth import check_permission
 from app.config import base_settings
+from app.media import preview_media_type, preview_path
 from app.models import Photo, User
 from app.organization_context import current_organization
 from app.permissions import Permission
@@ -334,7 +335,8 @@ def photo_files(engine, user_id, body, data_directory):
         if not ids:
             return
         for id in ids:
-            yield f"photo-{id}.jpg", data_directory / "previews" / f"{id}.jpg"
+            path = preview_path(data_directory, id)
+            yield f"photo-{id}{path.suffix}", path
         after = ids[-1]
 
 
@@ -370,7 +372,7 @@ class PhotoArchiveResponse(StreamingResponse):
         rate = 8 * 1024 * 1024 // PARALLEL_DOWNLOADS
         self.archive = stream_image(single[1], rate) if single else stream_zip(files, download_directory(), rate)
         filename = single[0] if single else "photos.zip"
-        super().__init__(self.archive, media_type="image/jpeg" if single else "application/zip", headers={
+        super().__init__(self.archive, media_type=preview_media_type(single[1]) if single else "application/zip", headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store", "X-Accel-Buffering": "no",
         })

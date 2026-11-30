@@ -16,7 +16,7 @@ from app.auth import CurrentUser, Db, admin_user, is_platform_owner
 from app.chat_access import chat_condition
 from app.chat_messages import Screenshots, prepare_screenshots, quote, screenshot_response
 from app.domain import now
-from app.media import media_path
+from app.media import media_path, preview_media_type
 from app.models import OperatorMessage, Photo, PlatformOwner, User
 from app.organization_context import current_organization, workspace_url
 from app.organization_registry import control_session, is_workspace_owner_proxy, primary_platform_owner
@@ -394,7 +394,7 @@ def message_photo(message_id: int, db: Db, user: CurrentUser):
     path = media_path(photo.id, preview=True)
     if not path.is_file():
         raise HTTPException(404, "Превью пока недоступно")
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    return FileResponse(path, media_type=preview_media_type(path), headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/{peer_id}/read")

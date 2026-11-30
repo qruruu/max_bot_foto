@@ -20,7 +20,7 @@ from app.db import database_engine
 from app.domain import now
 from app.inspection_auth import InspectorUser
 from app.inspections import admin_router, owner_router, require_visible_photo, router
-from app.media import media_path
+from app.media import media_path, preview_media_type
 from app.models import (
     CitizenAppeal,
     InspectionAgency,
@@ -510,7 +510,7 @@ def message_photo(db, actor, contacts, message_id, owner=False, *, actor_aliases
         path = media_path(message.photo_id, True)
         if not path.is_file():
             raise HTTPException(404, "Превью временно недоступно")
-        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+        return FileResponse(path, media_type=preview_media_type(path), headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/messages/{message_id}/screenshots/{number}")
