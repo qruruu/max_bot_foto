@@ -241,6 +241,32 @@ def test_owner_created_accounts_only_can_delegate_and_copy_their_grants(inspecti
         assert db.get(Inspector, created.json()["id"]).active
 
 
+def test_owner_can_choose_inspection_role_and_rename_login(inspection):
+    owner, scopes, _, agency, accounts, clients = inspection
+    endpoint = f'/api/platform/inspection/agencies/{agency["id"]}/accounts'
+    body = {"name": "Сотрудник", "password": PASSWORD}
+    regular = owner.post(endpoint, json={**body, "login": "staff-user", "role": "USER"})
+    admin = owner.post(endpoint, json={**body, "login": "staff-admin", "role": "ADMIN"})
+    assert regular.status_code == admin.status_code == 201
+    assert regular.json()["can_create_accounts"] is False
+    assert admin.json()["can_create_accounts"] is True
+    assert clients[0].post("/api/inspection/accounts", json={**body, "login": "extra", "role": "ADMIN"}).status_code == 422
+
+    grant(owner, clients[0], scopes[0])
+    account_id = accounts[0]["id"]
+    edit = f"/api/platform/inspection/accounts/{account_id}"
+    assert owner.patch(edit, json={"login": "Staff-User"}).status_code == 409
+    assert owner.patch(edit, json={"login": "same-login"}).status_code == 409
+    renamed = owner.patch(edit, json={"login": "Inspector.Renamed"})
+    assert renamed.status_code == 200
+    assert renamed.json()["login"] == "inspector.renamed"
+    assert renamed.json()["id"] == account_id and renamed.json()["can_create_accounts"] is True
+    assert clients[0].get("/api/inspection/me").json()["login"] == "inspector.renamed"
+    assert [org["id"] for org in clients[0].get("/api/inspection/organizations").json()] == [scopes[0].id]
+    assert clients[0].post("/api/auth/login", json={"login": "inspector0", "password": PASSWORD}).status_code == 401
+    assert clients[0].post("/api/auth/login", json={"login": "INSPECTOR.RENAMED", "password": PASSWORD}).status_code == 200
+
+
 def test_admin_chats_hide_operators_are_personal_and_revoke_access(inspection):
     owner, scopes, operators, _, accounts, clients = inspection
     scope, client, admin = scopes[0], clients[0], operators[0]

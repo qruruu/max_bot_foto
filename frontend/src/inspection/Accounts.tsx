@@ -3,13 +3,33 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { Inspector } from './types';
 
-export type AccountDraft = {name: string; login: string; password: string};
-export function AccountForm({onSave,busy}: {onSave: (draft: AccountDraft) => Promise<void>; busy: boolean}) {
+type AccountRole = 'ADMIN' | 'USER';
+type AccountDraft = {name: string; login: string; password: string; role?: AccountRole};
+
+export function AccountLoginField({value, change}: {value: string; change: (value: string) => void}) {
+  return <label>Логин<input required minLength={3} maxLength={100} pattern="[A-Za-z0-9_.@\-]+"
+    autoComplete="off" autoCapitalize="none" spellCheck={false} value={value} onChange={e=>change(e.target.value)}/></label>;
+}
+
+export function AccountForm({onSave,busy,chooseRole=false}: {
+  onSave: (draft: AccountDraft) => Promise<void>; busy: boolean; chooseRole?: boolean;
+}) {
   const [name,setName]=useState(''),[login,setLogin]=useState(''),[password,setPassword]=useState('');
-  return <form className="inspection-account-form" onSubmit={async e=>{e.preventDefault();try{await onSave({name,login,password});setName('');setLogin('');setPassword('');}catch{/* Error is shown by the parent. */}}}>
+  const [role,setRole]=useState<AccountRole>('USER');
+  return <form className="inspection-account-form" onSubmit={async e=>{
+    e.preventDefault();
+    try {
+      await onSave({name,login,password,...(chooseRole ? {role} : {})});
+      setName('');setLogin('');setPassword('');setRole('USER');
+    } catch {/* Error is shown by the parent. */}
+  }}>
     <label>Имя<input required maxLength={150} value={name} onChange={e=>setName(e.target.value)}/></label>
-    <label>Логин<input required minLength={3} maxLength={100} pattern="[A-Za-z0-9_.@\-]+" autoComplete="off" value={login} onChange={e=>setLogin(e.target.value)}/></label>
+    <AccountLoginField value={login} change={setLogin}/>
     <label>Пароль<input required type="password" minLength={12} maxLength={256} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)}/></label>
+    {chooseRole && <label>Роль<select value={role} onChange={e=>setRole(e.target.value === 'ADMIN' ? 'ADMIN' : 'USER')}>
+      <option value="USER">Пользователь</option>
+      <option value="ADMIN">Администратор</option>
+    </select></label>}
     <button className="primary" disabled={busy}>{busy?'Сохраняем…':'Создать аккаунт'}</button>
   </form>;
 }

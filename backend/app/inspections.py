@@ -99,14 +99,22 @@ class InspectorAppealStatusInput(StrictModel):
     expected_version: int = Field(ge=1)
 
 
+AccountLogin = Annotated[str, Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.@-]+$")]
+
+
 class AccountInput(StrictModel):
     name: str = Field(min_length=1, max_length=150)
-    login: str = Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.@-]+$")
+    login: AccountLogin
     password: str = Field(min_length=12, max_length=256)
+
+
+class OwnerAccountInput(AccountInput):
+    role: Literal["ADMIN", "USER"] = "ADMIN"
 
 
 class AccountUpdate(StrictModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
+    login: AccountLogin | None = None
     active: bool | None = None
     password: str | None = Field(default=None, min_length=12, max_length=256)
 
@@ -115,21 +123,29 @@ def account_view(db, account):
     return inspector_dict(account, db.get(InspectionAgency, account.agency_id))
 
 
-def add_account(db, body, agency, *, creator=None):
-    login = body.login.lower()
+def require_available_account_login(db, login):
     if db.scalar(select(Inspector.id).where(Inspector.login == login, Inspector.deleted_at.is_(None))) or db.scalar(
         select(User.id).where(User.login == login)
     ) or db.scalar(select(OrganizationLogin.user_id).where(OrganizationLogin.login == login).limit(1)):
         raise HTTPException(409, "Этот логин уже занят")
-    account = Inspector(agency_id=agency, login=login, name=body.name, password_hash=hasher.hash(body.password),
-                        active=True, can_create_accounts=creator is None, created_by=creator)
-    db.add(account)
+
+
+def flush_account_login(db):
     try:
         db.flush()
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != "uq_inspectors_live_login":
             raise
         raise HTTPException(409, "Этот логин уже занят") from exc
+
+
+def add_account(db, body, agency, *, creator=None, can_create_accounts=False):
+    login = body.login.lower()
+    require_available_account_login(db, login)
+    account = Inspector(agency_id=agency, login=login, name=body.name, password_hash=hasher.hash(body.password),
+                        active=True, can_create_accounts=can_create_accounts, created_by=creator)
+    db.add(account)
+    flush_account_login(db)
     return account
 
 
@@ -170,12 +186,13 @@ def owner_accounts(agency_id: UUID, db: Db, user: Owner):
 
 
 @owner_router.post("/agencies/{agency_id}/accounts", status_code=201)
-def owner_create_account(agency_id: UUID, body: AccountInput, db: Db, user: Owner):
+def owner_create_account(agency_id: UUID, body: OwnerAccountInput, db: Db, user: Owner):
     agency = db.get(InspectionAgency, str(agency_id))
     if not agency:
         raise HTTPException(404, "Проверяющая администрация не найдена")
-    account = add_account(db, body, agency.id)
-    audit(db, user.id, "INSPECTOR_CREATED", "inspector", account.id, None, {"agency_id": agency.id, "login": account.login})
+    account = add_account(db, body, agency.id, can_create_accounts=body.role == "ADMIN")
+    audit(db, user.id, "INSPECTOR_CREATED", "inspector", account.id, None,
+          {"agency_id": agency.id, "login": account.login, "can_create_accounts": account.can_create_accounts})
     db.commit()
     return account_view(db, account)
 
@@ -186,6 +203,12 @@ def owner_update_account(account_id: int, body: AccountUpdate, db: Db, user: Own
     account = db.get(Inspector, account_id, with_for_update=True)
     if not account or account.deleted_at:
         raise HTTPException(404, "Проверяющий не найден")
+    previous_login = account.login
+    if body.login is not None and body.login.lower() != previous_login:
+        login = body.login.lower()
+        require_available_account_login(db, login)
+        account.login = login
+        flush_account_login(db)
     for key in ("name", "active"):
         if getattr(body, key) is not None:
             setattr(account, key, getattr(body, key))
@@ -193,8 +216,9 @@ def owner_update_account(account_id: int, body: AccountUpdate, db: Db, user: Own
         account.password_hash = hasher.hash(body.password)
     if body.password or body.active is False:
         db.execute(delete(InspectionSession).where(InspectionSession.inspector_id == account.id))
-    audit(db, user.id, "INSPECTOR_UPDATED", "inspector", account.id, None,
-          {"name": account.name, "active": account.active, "password_reset": bool(body.password)})
+    audit(db, user.id, "INSPECTOR_UPDATED", "inspector", account.id,
+          {"login": previous_login} if previous_login != account.login else None,
+          {"name": account.name, "login": account.login, "active": account.active, "password_reset": bool(body.password)})
     db.commit()
     return account_view(db, account)
 
