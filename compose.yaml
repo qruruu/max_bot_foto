@@ -1,6 +1,7 @@
 name: max-photos
 x-app: &app
-  build: ./backend
+  image: max-photos-backend:local
+  pull_policy: never
   env_file: .env
   environment:
     DATABASE_URL: postgresql+psycopg://maxphotos:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/maxphotos
@@ -26,6 +27,10 @@ services:
     restart: unless-stopped
   migrate:
     <<: *app
+    build:
+      context: ./backend
+      labels:
+        org.opencontainers.image.revision: ${APP_REVISION:-local}
     command: [python, -m, app.cli, migrate]
     restart: "no"
     depends_on:
@@ -70,7 +75,10 @@ services:
       migrate:
         condition: service_completed_successfully
   web:
-    build: ./frontend
+    build:
+      context: ./frontend
+      labels:
+        org.opencontainers.image.revision: ${APP_REVISION:-local}
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:80"
     depends_on:
@@ -94,6 +102,8 @@ services:
     build:
       context: .
       dockerfile: signal_flutter/Dockerfile
+      labels:
+        org.opencontainers.image.revision: ${APP_REVISION:-local}
     ports:
       - "127.0.0.1:${APPEALS_HTTP_PORT:-8081}:80"
     depends_on:

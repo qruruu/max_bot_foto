@@ -21,3 +21,5 @@ MAX_PHOTOS
 .DS_Store
 
 **/.local
+
+/backups/
