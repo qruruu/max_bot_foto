@@ -64,6 +64,7 @@ class BackupSafetyTests(unittest.TestCase):
     def capture_fixture(self):
         self.app.containers = lambda: [self.container(self.writer_id, 'api', True),
                                       self.container(self.database_id, 'db', True)]
+        self.app.psql = lambda query: '[]'
         self.app.sync = lambda *args, **kwargs: None
 
     def test_failed_dump_always_restarts_only_saved_application_containers(self):

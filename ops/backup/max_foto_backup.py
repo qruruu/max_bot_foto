@@ -113,24 +113,25 @@ class Backup:
     def dc(self, args, **kwargs):
         return command(self.compose + args, cwd=self.project, **kwargs)
 
-    def psql(self, query, *, container=None):
+    def psql(self, query, *, database=None, container=None):
+        database = database or self.config['database']
         if container:
             args = ['docker', 'exec', '-i', container, 'psql', '-X', '-v',
                     'ON_ERROR_STOP=1', '-U', 'backup_verify', '-d',
-                    self.config['database'], '-Atc', query]
+                    database, '-Atc', query]
         else:
             args = self.compose + ['exec', '-T', 'db', 'psql', '-X', '-v',
                     'ON_ERROR_STOP=1', '-U', self.config['database_user'],
-                    '-d', self.config['database'], '-Atc', query]
+                    '-d', database, '-Atc', query]
         return command(args, cwd=self.project).stdout.decode().strip()
 
-    def table_counts(self, container=None):
+    def table_counts(self, container=None, database=None):
         tables = json.loads(self.psql("""
             SELECT COALESCE(json_agg(json_build_array(n.nspname,c.relname)), '[]')
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE c.relkind IN ('r','p') AND n.nspname NOT LIKE 'pg_%'
               AND n.nspname <> 'information_schema'
-            """, container=container))
+            """, container=container, database=database))
         def ident(value):
             return '"' + value.replace('"', '""') + '"'
         def literal(value):
@@ -140,7 +141,7 @@ class Backup:
         if not unions:
             return {}
         query = 'SELECT json_object_agg(name,n) FROM (' + ' UNION ALL '.join(unions) + ') t'
-        return json.loads(self.psql(query, container=container))
+        return json.loads(self.psql(query, container=container, database=database))
 
     def restic_env(self):
         credentials = json.loads(Path(self.config['credentials_file']).read_text())
@@ -276,17 +277,34 @@ class Backup:
                     raise BackupError('A writer did not shut down gracefully; capture cancelled')
             self.sync(photo_source, self.stage / 'photo_data')
             self.sync(self.project, self.stage / 'project', project_excludes)
-            for args, name in [(['pg_dump', '-U', self.config['database_user'],
-                                 '-Fc', self.config['database']], 'postgres.dump'),
-                               (['pg_dumpall', '-U', self.config['database_user'],
-                                 '--globals-only'], 'postgres-roles.sql')]:
-                target = self.stage / name
+            primary = self.config['database']
+            tenants = json.loads(self.psql("""
+                SELECT coalesce(json_agg(database_name ORDER BY database_name), '[]')
+                FROM organizations WHERE NOT legacy AND
+                  (status IN ('ACTIVE','PAUSED') OR database_name IN (SELECT datname FROM pg_database))
+                """))
+            dumps = {primary: 'postgres.dump'}
+            for dbname in tenants:
+                if not re.fullmatch(r'org_[0-9a-f]{32}', dbname):
+                    raise BackupError('Unexpected organization database name')
+                dumps[dbname] = dbname + '.dump'
+            tasks = [(['pg_dump', '-U', self.config['database_user'], '-Fc', dbname], filename)
+                     for dbname, filename in dumps.items()]
+            tasks.append((['pg_dumpall', '-U', self.config['database_user'], '--globals-only'],
+                          'postgres-roles.sql'))
+            for args, filename in tasks:
+                target = self.stage / filename
                 temporary = target.with_suffix(target.suffix + '.part')
                 with temporary.open('wb') as stream:
                     self.dc(['exec', '-T', 'db'] + args, output=stream, timeout=600)
                 os.chmod(temporary, 0o600)
                 os.replace(temporary, target)
-            metadata['table_counts'] = self.table_counts()
+            for stale in self.stage.glob('org_*.dump'):
+                if stale.name not in dumps.values():
+                    stale.unlink()
+            metadata['databases'] = {
+                dbname: {'file': filename, 'table_counts': self.table_counts(database=dbname)}
+                for dbname, filename in dumps.items()}
             metadata['captured_at'] = utcnow()
             resolved = self.dc(['config', '--format', 'json']).stdout
             atomic_json(self.stage / 'compose.resolved.json', json.loads(resolved))
@@ -295,7 +313,7 @@ class Backup:
         metadata['capture_pause_seconds'] = round(time.monotonic() - paused_at, 2)
         if ids:
             self.wait_healthy(ids)
-        metadata.update(schema=1, project=self.config['compose_project'],
+        metadata.update(schema=2, project=self.config['compose_project'],
                         project_dir=str(self.project),
                         database_image_id=database[0]['Image'],
                         database_image_name=database[0]['Config']['Image'],
@@ -378,11 +396,12 @@ class Backup:
                 '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e',
                 'POSTGRES_USER=backup_verify', '-e', 'POSTGRES_DB=postgres', image]
 
-    def verify(self):
+    def verify(self, *, databases_only=False):
         self.cleanup_verification()
         status = json.loads((self.state / 'last-success.json').read_text())
         snapshot = status['snapshot_id']
-        self.restic(['check', '--read-data'])
+        if not databases_only:
+            self.restic(['check', '--read-data'])
         verify_root = self.state / 'verification'
         verify_root.mkdir(mode=0o700, exist_ok=True)
         name = 'max-foto-backup-verify-' + uuid.uuid4().hex[:12]
@@ -390,20 +409,28 @@ class Backup:
         with tempfile.TemporaryDirectory(dir=verify_root) as temporary:
             target = Path(temporary)
             try:
-                self.restic(['restore', snapshot, '--target', str(target)])
-                print(json.dumps({'time': utcnow(), 'phase': 'verify-file-checksums',
-                                  'event': 'started'}), flush=True)
+                restore = ['restore', snapshot, '--target', str(target)]
+                if databases_only:
+                    for pattern in ('manifest.json', 'file-checksums.json', '*.dump'):
+                        restore.extend(['--include', str(self.stage / pattern)])
+                self.restic(restore)
                 restored = target / str(self.stage).lstrip('/')
                 checksums = json.loads((restored / 'file-checksums.json').read_text())
-                for relative, expected in checksums['sha256'].items():
+                metadata = json.loads((restored / 'manifest.json').read_text())
+                files = checksums['sha256']
+                if databases_only:
+                    names = ['manifest.json', 'postgres.dump']
+                    names.extend(entry['file'] for entry in metadata.get('databases', {}).values())
+                    files = {path: files[path] for path in names}
+                for relative, expected in files.items():
                     path = restored / relative
                     if path.is_symlink() or not path.is_file() or file_hash(path) != expected:
                         raise BackupError('Restored file checksum mismatch')
-                for relative, expected in checksums['symlinks'].items():
-                    path = restored / relative
-                    if not path.is_symlink() or os.readlink(path) != expected:
-                        raise BackupError('Restored symlink mismatch')
-                metadata = json.loads((restored / 'manifest.json').read_text())
+                if not databases_only:
+                    for relative, expected in checksums['symlinks'].items():
+                        path = restored / relative
+                        if not path.is_symlink() or os.readlink(path) != expected:
+                            raise BackupError('Restored symlink mismatch')
                 print(json.dumps({'time': utcnow(), 'phase': 'verify-database-restore',
                                   'event': 'started'}), flush=True)
                 command(self.verification_database_args(name, metadata['database_image_id'],
@@ -427,26 +454,33 @@ class Backup:
                 # PostGIS' image entrypoint prepopulates its default database
                 # and template1 with tiger/topology schemas. A custom-format
                 # dump contains those schemas, so restore into template0.
-                command(['docker', 'exec', name, 'createdb', '-U', 'backup_verify',
-                         '--template=template0', self.config['database']])
-                with (restored / 'postgres.dump').open('rb') as stream:
-                    result = run_process(['docker', 'exec', '-i', name,
-                             'pg_restore', '--exit-on-error', '--no-owner',
-                             '--no-privileges', '-U', 'backup_verify', '-d',
-                             self.config['database']], stdin=stream,
-                             output=subprocess.DEVNULL,
-                             timeout=600)
-                if result.returncode:
-                    raise BackupError('Isolated database restore failed: ' +
-                                      result.stderr.decode(errors='replace')[-1500:])
-                actual = self.table_counts(container=name)
-                if actual != metadata['table_counts']:
-                    raise BackupError('Restored database table counts differ')
+                if metadata['schema'] == 1:
+                    databases = {self.config['database']: {'file': 'postgres.dump',
+                                                           'table_counts': metadata['table_counts']}}
+                else:
+                    databases = metadata['databases']
+                tables_checked = 0
+                for dbname, entry in databases.items():
+                    command(['docker', 'exec', name, 'createdb', '-U', 'backup_verify',
+                             '--template=template0', dbname])
+                    with (restored / entry['file']).open('rb') as stream:
+                        result = run_process(['docker', 'exec', '-i', name, 'pg_restore',
+                                              '--exit-on-error', '--no-owner', '--no-privileges',
+                                              '-U', 'backup_verify', '-d', dbname],
+                                             stdin=stream, output=subprocess.DEVNULL, timeout=600)
+                    if result.returncode:
+                        raise BackupError('Isolated database restore failed: ' +
+                                          result.stderr.decode(errors='replace')[-1500:])
+                    actual = self.table_counts(container=name, database=dbname)
+                    if actual != entry['table_counts']:
+                        raise BackupError('Restored database table counts differ: ' + dbname)
+                    tables_checked += len(actual)
                 verification = {'success': True, 'snapshot_id': snapshot,
                                 'verified_at': utcnow(), 'database_restored': True,
-                                'tables_checked': len(actual),
-                                'files_checked': len(checksums['sha256'])}
-                atomic_json(self.state / 'last-verification.json', verification)
+                                'databases_checked': len(databases), 'tables_checked': tables_checked,
+                                'files_checked': len(files)}
+                report = 'last-database-verification.json' if databases_only else 'last-verification.json'
+                atomic_json(self.state / report, verification)
                 print(json.dumps(verification), flush=True)
             finally:
                 if created:
@@ -479,7 +513,7 @@ def interrupted(signum, frame):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['backup', 'resume', 'verify', 'init',
+    parser.add_argument('action', choices=['backup', 'resume', 'verify', 'verify-databases', 'init',
                                            'restic', 'status', 'cleanup-verification'])
     parser.add_argument('rest', nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -505,8 +539,8 @@ def main():
         try:
             if args.action == 'backup':
                 app.backup()
-            elif args.action == 'verify':
-                app.verify()
+            elif args.action in ('verify', 'verify-databases'):
+                app.verify(databases_only=args.action == 'verify-databases')
             elif args.action == 'init':
                 result = app.restic(['init'])
                 print(result.stdout.decode().strip())
