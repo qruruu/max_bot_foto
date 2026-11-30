@@ -1,17 +1,19 @@
 """Explicit offline cutover of an existing standalone company, preserving its identifiers."""
 
 import hashlib
+import json
 import secrets
 from dataclasses import asdict
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.auth import hasher
-from app.db import Base, database_engine
-from app.disk_folders import DiskRoots
+from app.config import settings
+from app.db import database_engine
+from app.disk_folders import DiskRoots, company_roots
 from app.models import (
     Chat,
     DiskFolderSettings,
@@ -20,12 +22,11 @@ from app.models import (
     ModelVersion,
     Organization,
     OrganizationChat,
-    Photo,
     User,
-    WorkType,
 )
 from app.organization_context import organization_scope
 from app.organization_registry import control_session, lifecycle_lock, scope_for
+from app.permissions import DEFAULT_OPERATOR_PERMISSIONS
 
 
 def prepare(id):
@@ -37,18 +38,51 @@ def prepare(id):
             raise ValueError("Для переноса создайте новую организацию и приостановите её")
         scope = scope_for(record)
         with organization_scope(scope), Session(database_engine(scope.database_url)) as tenant:
-            for table in (Photo, Chat, WorkType, ModelVersion):
-                if tenant.scalar(select(func.count()).select_from(table)):
-                    raise ValueError("Организация уже использовалась. Создайте новую; существующие данные не удалены")
-            if tenant.scalar(select(func.count()).select_from(User)) != 1:
-                raise ValueError("В организации уже созданы операторы; существующие данные не удалены")
             if control.scalar(select(OrganizationChat.max_chat_id).where(OrganizationChat.organization_id == id)):
                 raise ValueError("За организацией уже закреплены чаты")
-            record.status = "IMPORTING"
-            control.commit()  # All HTTP access and workers are blocked throughout the import.
-            tables = ", ".join('"' + table.name + '"' for table in reversed(Base.metadata.sorted_tables))
-            tenant.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+            tables = list(tenant.scalars(text("""
+                SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relkind IN ('r','p') AND NOT c.relispartition
+                  AND c.relname <> 'alembic_version'
+                  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass
+                                  AND d.objid=c.oid AND d.deptype='e')
+                ORDER BY c.relname
+            """)))
+            quote = tenant.get_bind().dialect.identifier_preparer.quote_identifier
+            names = ", ".join("public." + quote(name) for name in tables)
+            # Check exactly the tables that will be emptied under the same locks.
+            tenant.execute(text(f"LOCK TABLE {names} IN ACCESS EXCLUSIVE MODE NOWAIT"))
+            if tenant.scalar(select(User.id).where(
+                (User.login != "platform-owner") | (User.id != record.owner_user_id)
+            ).limit(1)):
+                raise ValueError("В организации уже созданы операторы; существующие данные не удалены")
+            roots = asdict(company_roots("MAX_PHOTOS_" + record.slug + "_" + id[:8]))
+            defaults = {
+                "users": """id=:owner AND login='platform-owner' AND role='ADMIN_OPERATOR'
+                    AND active AND name='Владелец сервиса' AND avatar_image IS NULL AND deleted_at IS NULL
+                    AND allowed_chat_ids IS NULL AND sidebar_order='[]' AND last_seen_at IS NULL
+                    AND permissions=CAST(:permissions AS jsonb)""",
+                "disk_folder_settings": "id=1 AND version=1 AND folder_sets=CAST(:folders AS jsonb)",
+                "exchange_state": """id=1 AND intake_cohort='test' AND source_timezone=:timezone
+                    AND production_started_at IS NULL AND last_test_publication_id IS NULL
+                    AND last_production_publication_id IS NULL""",
+                "integration_clock": "id=1 AND sequence=0 AND floor=0",
+                "platform_analytics_state": "id=1",
+                "jobs": """kind='ARCHIVE_ORGANIZE' AND object_id=1
+                    AND dedupe_key IN ('archive-organize:v2','archive-organize:v3','archive-organize:v4')
+                    AND status IN ('PENDING','DONE') AND last_error IS NULL""",
+            }
+            params = {"owner": record.owner_user_id, "folders": json.dumps([roots]),
+                      "timezone": settings().app_timezone, "permissions": json.dumps(DEFAULT_OPERATOR_PERMISSIONS)}
+            for table in tables:
+                allowed = defaults.get(table, "false")
+                query = f"SELECT 1 FROM public.{quote(table)} WHERE ({allowed}) IS NOT TRUE LIMIT 1"
+                if tenant.scalar(text(query), params):
+                    raise ValueError(f"В таблице {table} есть данные. Для переноса нужна пустая организация.")
+            tenant.execute(text(f"TRUNCATE {names} RESTART IDENTITY RESTRICT"))
             tenant.commit()
+            record.status = "IMPORTING"
+            control.commit()
         return record.database_name, scope.data_dir
 
 

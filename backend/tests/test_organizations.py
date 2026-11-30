@@ -71,6 +71,8 @@ def companies(db, users, monkeypatch, request):
                     tenant.add(User(login="same-login", name=f"Operator {index}", role="OPERATOR", active=True,
                                     password_hash=hasher.hash(PASSWORD)))
                     tenant.commit()
+                if getattr(request, "param", None) == "fresh":
+                    continue
                 from app.signin_directory import sync_directory
                 sync_directory(scope)
                 response = clients[index].post("/api/auth/login", json={"login": "same-login", "password": PASSWORD})
@@ -287,6 +289,32 @@ def test_worker_continues_after_an_unavailable_company(monkeypatch, tmp_path):
     assert visited == ["1", "2"] and current_organization() is None
 
 
+@pytest.mark.parametrize("companies", ["fresh"], indirect=True)
+def test_import_rejects_district_before_clearing_any_table(companies):
+    from geoalchemy2.shape import from_shape
+    from shapely.geometry import MultiPolygon, Polygon
+
+    from app.models import District
+    from app.organization_import import prepare
+
+    owner, scopes, _ = companies
+    scope = scopes[0]
+    with organization_scope(scope), Session(engine()) as tenant:
+        tenant.delete(tenant.scalar(select(User).where(User.login == "same-login")))
+        tenant.add(District(name="Район", active=True, geometry=from_shape(
+            MultiPolygon([Polygon([(72, 61), (73, 61), (73, 62), (72, 61)])]), srid=4326)))
+        tenant.commit()
+    assert owner.patch(f"/api/platform/organizations/{scope.id}", json={"name": "Alpha", "status": "PAUSED"}).status_code == 200
+    with pytest.raises(ValueError, match="districts"):
+        prepare(scope.id)
+    with organization_scope(scope), Session(engine()) as tenant:
+        assert tenant.scalar(select(District.name)) == "Район"
+        assert tenant.scalar(select(User.login)) == "platform-owner"
+    with control_session() as control:
+        assert control.get(Organization, scope.id).status == "PAUSED"
+
+
+@pytest.mark.parametrize("companies", ["fresh"], indirect=True)
 def test_existing_company_import_preserves_photo_ids_labels_files_and_model(companies):
     import hashlib
     from dataclasses import asdict
