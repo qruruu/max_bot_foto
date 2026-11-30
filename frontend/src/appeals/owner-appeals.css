@@ -159,8 +159,15 @@
 .appeal-discussion-toolbar [aria-selected=true]:after { content:''; position:absolute; left:0; right:0; bottom:-1px; height:3px; background:var(--appeal-link); }
 .appeal-discussion-toolbar>button { flex:none; padding:5px; }
 .appeal-discussion>button { margin:10px 14px; padding:5px 9px; font-size:10px; }
-.appeal-event-list { display:flex; flex-direction:column; gap:0; height:335px; overflow:auto; padding:5px 14px; overscroll-behavior:contain; }
-.appeal-event { display:flex; align-items:flex-start; gap:11px; padding:14px 0; border-bottom:1px solid var(--border); }
+.appeal-event-list { --appeal-event-gutter:14px; display:flex; flex-direction:column; gap:0; height:335px; overflow:auto; padding:5px var(--appeal-event-gutter); overscroll-behavior:contain; }
+.appeal-event {
+  display:flex;
+  align-items:flex-start;
+  gap:11px;
+  margin-inline:calc(-1 * var(--appeal-event-gutter));
+  padding:14px var(--appeal-event-gutter);
+  border-bottom:1px solid var(--border);
+}
 .appeal-event:last-child { border:0; }
 .appeal-message-avatar { display:grid; place-items:center; flex:0 0 32px; height:32px; border-radius:50%; background:#4c8065; color:white; font-size:13px; font-weight:500; }
 .appeal-event:nth-child(3n+2) .appeal-message-avatar { background:#607d6b; }
@@ -366,7 +373,10 @@
 .appeal-message-meta, .appeal-message-meta > span { display:inline-flex; align-items:center; gap:5px; }
 .appeal-message-meta { color:var(--muted); }
 .appeal-message-meta .message-read { color:var(--appeal-link); }
-.appeal-event.chat-message-selectable { align-items:center; padding-inline:8px; }
+.appeal-event.chat-message-selectable {
+  align-items:center;
+  padding-inline:calc(var(--appeal-event-gutter) + 8px);
+}
 
 .appeal-modal {
   width: min(680px, calc(100vw - 32px));

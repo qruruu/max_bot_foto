@@ -8,6 +8,8 @@ import ChatComposer from './ChatComposer';
 import LinkedText from './LinkedText';
 import { ChatMessageContent, revealMessage } from './ChatMessageContent';
 import ChatMessageMenu from './ChatMessageMenu';
+import { messagePhotos, useChatPhotos } from './ChatPhotos';
+import type { ChatPhoto } from './ChatPhotos';
 import { ChatSelectionBar, useChatSelection } from './ChatSelection';
 import type { ChatContent, ChatExtras, MessageQuote } from './chatContent';
 import { messageDay, messageTime } from './operatorChatData';
@@ -19,6 +21,7 @@ export type ChatContact = {
 };
 export type ChatMessage = ChatContent & {
   id: number; body: string; outgoing: boolean; created_at: string; read: boolean; attachment?: ReactNode; canForward?: boolean; author: string;
+  photoPreview?: ChatPhoto;
 };
 type Props = {
   contacts: ChatContact[]; selected: string; select: (key: string) => void;
@@ -44,6 +47,13 @@ export default function ChatPanel(props: Props) {
   const {contacts, selected, select, messages, listRef, timezone, labels = operatorLabels} = props;
   const [search, setSearch] = useState('');
   const selection = useChatSelection(selected);
+  const photos = new Map(messages.map(message => [message.id, messagePhotos(message)]));
+  const gallery = useChatPhotos(selected, photos);
+  const selecting = selection.ids.length > 0;
+  const selectedMessages = messages.filter(message => selection.ids.includes(message.id));
+  const selectedPhotos = selectedMessages.flatMap(message => photos.get(message.id) || []);
+  const forwardSelected = props.forward && selectedMessages.length && selectedMessages.every(message => message.canForward !== false)
+    ? () => props.forward?.(selectedMessages.map(message => message.id), selection.clear) : undefined;
   const visibleMessageIds = new Set(messages.map(message => message.id));
   const peer = contacts.find(contact => contact.key === selected);
   const filtered = contacts.filter(contact => [contact.name, contact.subtitle, contact.organization].filter(Boolean).join(' ').toLocaleLowerCase('ru-RU').includes(search.toLocaleLowerCase('ru-RU')));
@@ -70,6 +80,7 @@ export default function ChatPanel(props: Props) {
           <button type="button" className="chat-forwarded-close" aria-label="Скрыть подтверждение" onClick={props.dismissForwarded}><X size={15}/></button>
         </div>}
         <ErrorBox error={props.historyError}/>
+        <ErrorBox error={gallery.downloadError}/>
         <div className="operator-message-list" ref={listRef}>
           {props.hasOlder && <button type="button" className="operator-chat-older" onClick={props.older} disabled={props.loadingOlder}>{props.loadingOlder ? 'Загружаем…' : 'Более ранние сообщения'}</button>}
           {props.loading && <p className="operator-chat-note">Загружаем переписку…</p>}
@@ -77,16 +88,20 @@ export default function ChatPanel(props: Props) {
           <ol role="log" aria-label="Сообщения" aria-live="polite" aria-relevant="additions">
             {messages.map((message, index) => {
               const day = messageDay(message.created_at, timezone);
+              const attachments = photos.get(message.id) || [];
+              const canForward = message.canForward !== false && !!props.forward;
               return <Fragment key={message.id}>
                 {(index === 0 || messageDay(messages[index - 1].created_at, timezone) !== day) && <li className="operator-message-day">{day}</li>}
                 <ChatMessageMenu as="li" id={message.id} className={`operator-message ${message.outgoing ? 'own' : ''}`}
                   reply={peer?.active && !props.sending ? () => props.reply({id: message.id, author: message.author,
                     body: message.body.slice(0, 180) || 'Вложение'}) : undefined}
-                  forward={message.canForward !== false && props.forward ? () => props.forward?.([message.id], selection.clear) : undefined}
-                  select={message.canForward !== false && props.forward ? () => selection.toggle(message.id) : undefined}
-                  selected={selection.ids.length ? selection.ids.includes(message.id) : undefined}>
+                  forward={selecting ? forwardSelected : canForward ? () => props.forward?.([message.id], selection.clear) : undefined}
+                  download={selecting && selectedPhotos.length ? () => void gallery.download(selectedPhotos) : undefined}
+                  select={canForward || attachments.length ? () => selection.toggle(message.id) : undefined}
+                  selected={selecting ? selection.ids.includes(message.id) : undefined}>
                   <div className={'operator-message-bubble' + (message.screenshots?.length && !message.body && !message.attachment ? ' media-only' : '')}>
-                    <ChatMessageContent message={message} jump={message.reply && visibleMessageIds.has(message.reply.id) ? id => revealMessage(listRef.current, id) : undefined}/>
+                    <ChatMessageContent message={message} photos={attachments} openPhoto={photo => gallery.open(message.id, photo)}
+                      jump={message.reply && visibleMessageIds.has(message.reply.id) ? id => revealMessage(listRef.current, id) : undefined}/>
                     {message.attachment}{message.body && <p><LinkedText>{message.body}</LinkedText></p>}
                     <div className="operator-message-meta">
                       <time dateTime={message.created_at}>{messageTime(message.created_at, timezone)}</time>
@@ -99,12 +114,12 @@ export default function ChatPanel(props: Props) {
             })}
           </ol>
         </div>
-        {selection.ids.length > 0 && <ChatSelectionBar count={selection.ids.length} cancel={selection.clear}
-          forward={() => props.forward?.(selection.ids, selection.clear)}/>}
-        <div hidden={selection.ids.length > 0}><ChatComposer key={selected} label={labels.message} draft={props.draft} changeDraft={props.changeDraft}
+        {selecting && <ChatSelectionBar count={selection.ids.length} cancel={selection.clear} forward={forwardSelected}/>}
+        <div hidden={selecting}><ChatComposer key={selected} label={labels.message} draft={props.draft} changeDraft={props.changeDraft}
           extras={props.extras} changeExtras={props.changeExtras} send={props.send} sending={props.sending}
           disabled={!peer?.active || props.loading} error={props.sendError}/></div>
       </>}
     </div>
+    {gallery.viewer}
   </section>;
 }

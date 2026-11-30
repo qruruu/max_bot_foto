@@ -94,3 +94,23 @@ it('replies by double tap without opening the touch menu', async () => {
   expect(reply).toHaveBeenCalledOnce();
   expect(menu()).toBeNull();
 });
+
+it('offers forwarding and downloading for the selection and selects instead of opening a photo', async () => {
+  const download = vi.fn(), select = vi.fn(), openPhoto = vi.fn();
+  await act(async () => root.render(<ChatMessageMenu as="article" id={1} className="" reply={reply} forward={forward}
+    download={download} select={select} selected>
+    <button type="button" onClick={openPhoto}>Фото</button>
+  </ChatMessageMenu>));
+  const photo = host.querySelector('button')!;
+  await act(async () => photo.click());
+  expect(select).toHaveBeenCalledOnce();
+  expect(openPhoto).not.toHaveBeenCalled();
+  const openMenu = () => photo.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}));
+  await act(async () => {openMenu();});
+  expect([...menu()!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Переслать', 'Скачать']);
+  await act(async () => menu()!.querySelectorAll('button')[1].click());
+  expect(download).toHaveBeenCalledOnce();
+  await act(async () => {openMenu();});
+  await act(async () => menu()!.querySelector('button')!.click());
+  expect(forward).toHaveBeenCalledOnce();
+});

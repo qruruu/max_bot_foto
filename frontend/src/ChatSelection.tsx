@@ -11,15 +11,18 @@ export function useChatSelection(chat: string) {
     setSelection(current => current.chat === chat ? current : {chat, ids: []});
   }, [chat]);
   return {ids, clear, toggle: (id: number) => {
-    const next = ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id];
-    if (next.length <= maxMessages) setSelection({chat, ids: next});
+    setSelection(current => {
+      const currentIds = current.chat === chat ? current.ids : [];
+      const next = currentIds.includes(id) ? currentIds.filter(item => item !== id) : [...currentIds, id];
+      return next.length <= maxMessages ? {chat, ids: next} : current;
+    });
   }};
 }
 
-export function ChatSelectionBar({count, cancel, forward}: {count: number; cancel: () => void; forward: () => void}) {
+export function ChatSelectionBar({count, cancel, forward}: {count: number; cancel: () => void; forward?: () => void}) {
   return <div className="chat-selection-bar" aria-label="Выбор сообщений">
     <button type="button" title="Отменить выбор" aria-label="Отменить выбор" onClick={cancel}><X size={18}/></button>
     <span role="status">Выбрано {count}{count === maxMessages && ' · достигнут предел'}</span>
-    <button type="button" className="primary" onClick={forward}><Share2 size={16}/>Переслать</button>
+    {forward && <button type="button" className="primary" onClick={forward}><Share2 size={16}/>Переслать</button>}
   </div>;
 }

@@ -5,6 +5,7 @@ import { api, ApiError } from '../api';
 import ChatComposer from '../ChatComposer';
 import { ChatMessageContent, revealMessage } from '../ChatMessageContent';
 import ChatMessageMenu from '../ChatMessageMenu';
+import { messagePhotos, useChatPhotos } from '../ChatPhotos';
 import { ChatSelectionBar, useChatSelection } from '../ChatSelection';
 import { encodeScreenshots, useChatExtras } from '../chatContent';
 import type { ChatContent } from '../chatContent';
@@ -110,10 +111,17 @@ export default function AppealDiscussion({endpoint, archived, channel, title = '
   }
   const visible = events.filter(item => item.kind === 'COMMENT');
   const visibleMessageIds = new Set(visible.map(item => item.id));
+  const photos = new Map(visible.map(item => [item.id, messagePhotos({id: item.id, screenshots: item.files?.map(file => file.url)})]));
+  const gallery = useChatPhotos(endpoint + ':' + channel, photos);
+  const selecting = selection.ids.length > 0;
+  const selectedMessages = visible.filter(item => selection.ids.includes(item.id));
+  const selectedPhotos = selectedMessages.flatMap(item => photos.get(item.id) || []);
+  const forwardSelected = openTask && selectedMessages.length ? () => setForwarding(selectedMessages) : undefined;
   return <section className="panel appeal-discussion" aria-label={title}>
     <div className="appeal-discussion-heading"><h3>{title}</h3><span title={channel === 'inspector'
       ? 'Доступно администратору и проверяющему' : 'Доступно администратору и исполнителю'}><LockKeyhole size={15}/></span></div>
     {forwardNotice && <div className="chat-forwarded-notice"><span role="status">{forwardNotice}</span><button type="button" className="chat-forwarded-close" aria-label="Скрыть подтверждение" onClick={() => setForwardNotice('')}><X size={15}/></button></div>}
+    {gallery.downloadError && <p className="error" role="alert">{gallery.downloadError}</p>}
     {more && <button disabled={busy} onClick={() => void older()}>Показать более ранние сообщения</button>}
     <div className={`appeal-event-list${!loading && !visible.length ? ' is-empty' : ''}`} ref={log} onScroll={event => {
       const element = event.currentTarget;
@@ -123,23 +131,24 @@ export default function AppealDiscussion({endpoint, archived, channel, title = '
         : visible.map(item => <ChatMessageMenu as="article" key={item.id} id={item.id} className="appeal-event appeal-message"
           reply={!archived && allowed && !pending
             ? () => update({reply: {id: item.id, author: item.actor_name, body: item.comment.slice(0, 180) || 'Скриншот'}}) : undefined}
-          forward={openTask ? () => setForwarding([item]) : undefined}
-          select={openTask ? () => selection.toggle(item.id) : undefined}
-          selected={selection.ids.length ? selection.ids.includes(item.id) : undefined}>
+          forward={selecting ? forwardSelected : openTask ? () => setForwarding([item]) : undefined}
+          download={selecting && selectedPhotos.length ? () => void gallery.download(selectedPhotos) : undefined}
+          select={openTask || photos.get(item.id)?.length ? () => selection.toggle(item.id) : undefined}
+          selected={selecting ? selection.ids.includes(item.id) : undefined}>
           <span className="appeal-message-avatar" aria-hidden="true">{initials(item.actor_name)}</span>
           <div className="appeal-message-body">
             <header><strong title={roles[item.actor_role]}>{item.actor_name}</strong><span className="appeal-message-meta"><time dateTime={item.created_at}>{date(item.created_at)}</time>
               {item.outgoing && (item.read_at || receipts.has(item.id)
                 ? <span className="message-read" aria-label="Прочитано участником" title="Прочитано участником"><CheckCheck size={16}/></span>
                 : <span aria-label="Отправлено" title="Отправлено"><Check size={16}/></span>)}</span></header>
-            <ChatMessageContent message={{...item, forwarded: !!item.forwarded_name, screenshots: item.files?.map(file => file.url)}} jump={item.reply && visibleMessageIds.has(item.reply.id) ? id => revealMessage(log.current, id) : undefined}/>
+            <ChatMessageContent message={{...item, forwarded: !!item.forwarded_name}} photos={photos.get(item.id)}
+              openPhoto={photo => gallery.open(item.id, photo)} jump={item.reply && visibleMessageIds.has(item.reply.id) ? id => revealMessage(log.current, id) : undefined}/>
             {item.comment && <p className="owner-appeal-text"><LinkedText>{item.comment}</LinkedText></p>}
           </div>
         </ChatMessageMenu>)}
     </div>
-    {selection.ids.length > 0 && <ChatSelectionBar count={selection.ids.length} cancel={selection.clear}
-      forward={() => setForwarding(visible.filter(item => selection.ids.includes(item.id)))}/>}
-    <div hidden={selection.ids.length > 0}>{archived || !allowed ? <p className="hint appeal-discussion-readonly">{readonlyReason || 'Переписка доступна для чтения.'}</p>
+    {selecting && <ChatSelectionBar count={selection.ids.length} cancel={selection.clear} forward={forwardSelected}/>}
+    <div hidden={selecting}>{archived || !allowed ? <p className="hint appeal-discussion-readonly">{readonlyReason || 'Переписка доступна для чтения.'}</p>
       : <ChatComposer label="Сообщение по обращению" draft={text} changeDraft={value => {setText(value); setError('');}}
         extras={extras} changeExtras={values => {update(values); setEncodedFiles(null); setError('');}}
         attachFromArchive={attachFromArchive} send={() => void send()} sending={busy} pending={pending} error={error}/>}</div>
@@ -153,5 +162,6 @@ export default function AppealDiscussion({endpoint, archived, channel, title = '
         if (!count && peer.key.startsWith('task:')) openTask?.(Number(peer.key.slice(5)));
         else setForwardNotice(count ? 'Переслано в чаты · ' + count : 'Переслано · ' + peer.name);
       }}/>}
+    {gallery.viewer}
   </section>;
 }

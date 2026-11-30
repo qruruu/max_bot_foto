@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { unzipSync } from 'fflate';
 import OperatorChats from './OperatorChats';
 import { api } from './api';
 
@@ -48,11 +49,67 @@ it('preserves operator photo attachments, read acknowledgement and compose contr
   });
   await act(async()=>root.render(<MemoryRouter initialEntries={['/messages?with=2']}><OperatorChats/></MemoryRouter>));
   expect(element.querySelector('.operator-message-photo')?.getAttribute('href')).toBe('/photos/48?operator_chat=2');
-  expect(element.querySelector('.operator-message-photo img')?.getAttribute('src')).toBe('/api/photos/48/preview');
+  expect(element.querySelector('button.chat-message-image img')?.getAttribute('src')).toBe('/api/photos/48/preview');
   expect(element.querySelector('textarea[aria-label="Сообщение"]')).not.toBeNull();
   expect(element.querySelector('.operator-conversation-header')?.textContent).toContain('Администратор');
   expect(api).toHaveBeenCalledWith('/operator-chats/2/read','POST',{through_id:10},expect.any(AbortSignal));
   expect(refreshUnread).toHaveBeenCalled();
+});
+
+it('downloads photos from every selected message even when the menu opens on an unselected message', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const element = document.createElement('div');
+  document.body.append(element);
+  const root = createRoot(element);
+  unmount = async () => {
+    await act(async () => root.unmount());
+    element.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  };
+  const photos = ['/one.jpg', '/two.jpg', '/three.jpg', '/unselected.jpg'];
+  const fetchPhoto = vi.fn(async (path: string) => new Response(new Uint8Array([255, 216, 255, 217]), {
+    headers: {'Content-Type': path === '/three.jpg' ? 'image/webp' : 'image/jpeg'},
+  }));
+  vi.stubGlobal('fetch', fetchPhoto);
+  const createObjectURL = vi.fn((_blob: Blob | MediaSource) => 'blob:chat-photos');
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = vi.fn();
+  });
+  const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  vi.mocked(api).mockImplementation(async path => {
+    if (path === '/operator-chats') return {items: [{id: 2, name: 'Администратор', role: 'ADMIN_OPERATOR', active: true, unread: 0}]};
+    if (path === '/operator-chats/2/messages') return {items: [
+      {id: 11, screenshots: photos.slice(0, 2)},
+      {id: 12, screenshots: photos.slice(2, 3)},
+      {id: 13, screenshots: photos.slice(3)},
+    ].map(message => ({...message, sender_id: 2, recipient_id: 1, body: '', created_at: '2026-10-25T10:00:00Z', read_at: '2026-10-25T10:00:01Z'}))};
+    if (path === '/operator-chats/2/read') return {ok: true};
+    throw new Error(path);
+  });
+  await act(async () => root.render(<MemoryRouter initialEntries={['/messages?with=2']}><OperatorChats/></MemoryRouter>));
+  const row = (id: number) => element.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+  const menu = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(button => button.textContent === label)!;
+  const contextMenu = (target: HTMLElement) => target.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}));
+  await act(async () => {contextMenu(row(11));});
+  await act(async () => {menu('Выбрать').click();});
+  await act(async () => {row(12).click();});
+  await act(async () => {contextMenu(row(13).querySelector('button.chat-message-image')!);});
+  await act(async () => {menu('Скачать').click();});
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+
+  expect(fetchPhoto.mock.calls.map(([path]) => path)).toEqual(photos.slice(0, 3));
+  expect((save.mock.instances[0] as HTMLAnchorElement).download).toBe('chat-photos.zip');
+  const [archive] = createObjectURL.mock.calls[0];
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(archive as Blob);
+  });
+  expect(Object.keys(unzipSync(new Uint8Array(bytes)))).toEqual(['1-chat-11-1.jpg', '2-chat-11-2.jpg', '3-chat-12-1.webp']);
 });
 
 it('shows operators and inspectors together and opens the authorized inspection conversation', async () => {

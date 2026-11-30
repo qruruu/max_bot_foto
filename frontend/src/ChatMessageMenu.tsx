@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ListChecks, Reply, Share2 } from 'lucide-react';
+import { Download, ListChecks, Reply, Share2 } from 'lucide-react';
 
-export default function ChatMessageMenu({as: Tag, id, className, reply, forward, select, selected, children}: {
-  as: 'li' | 'article'; id: number; className: string; reply?: () => void; forward?: () => void; select?: () => void; selected?: boolean; children: ReactNode;
+export default function ChatMessageMenu({as: Tag, id, className, reply, forward, download, select, selected, children}: {
+  as: 'li' | 'article'; id: number; className: string; reply?: () => void; forward?: () => void; download?: () => void;
+  select?: () => void; selected?: boolean; children: ReactNode;
 }) {
   const message = useRef<HTMLElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -15,7 +16,7 @@ export default function ChatMessageMenu({as: Tag, id, className, reply, forward,
   const selectingFromMenu = useRef(false);
   const [position, setPosition] = useState<{x: number; y: number} | null>(null);
   const selecting = selected !== undefined;
-  const enabled = !selecting && !!(reply || forward || select);
+  const enabled = !!(forward || download || (!selecting && (reply || select)));
 
   function cancelPress() {
     if (press.current) window.clearTimeout(press.current.timer);
@@ -82,12 +83,6 @@ export default function ChatMessageMenu({as: Tag, id, className, reply, forward,
         || (event.target as HTMLElement).closest('a,button,input')) return;
       reply();
     }}
-    onClick={event => {
-      if (!selecting || !select || !event.currentTarget.contains(event.target as Node)
-        || (event.target as HTMLElement).closest('input')) return;
-      event.preventDefault();
-      select();
-    }}
     tabIndex={enabled ? 0 : -1} aria-haspopup={enabled ? 'menu' : undefined} aria-expanded={enabled ? !!position : undefined}
     aria-keyshortcuts={enabled ? 'Shift+F10 ContextMenu' : undefined}
     onContextMenu={event => {
@@ -98,9 +93,9 @@ export default function ChatMessageMenu({as: Tag, id, className, reply, forward,
       setPosition({x: event.clientX, y: event.clientY});
     }}
     onKeyDown={event => {
-      if (!enabled || event.target !== event.currentTarget || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+      if (!enabled || !event.currentTarget.contains(event.target as Node) || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
       event.preventDefault();
-      const bounds = event.currentTarget.getBoundingClientRect();
+      const bounds = (event.target as HTMLElement).getBoundingClientRect();
       setPosition({x: bounds.left + 12, y: bounds.top + 12});
     }}
     onPointerDown={startPress}
@@ -126,10 +121,16 @@ export default function ChatMessageMenu({as: Tag, id, className, reply, forward,
     }}
     onPointerCancel={cancelPress} onPointerLeave={cancelPress}
     onClickCapture={event => {
-      if (!blockClick.current || menu.current?.contains(event.target as Node)) return;
-      blockClick.current = false;
-      event.preventDefault();
-      event.stopPropagation();
+      if (!event.currentTarget.contains(event.target as Node)) return;
+      if (blockClick.current) {
+        blockClick.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (selecting && select && !(event.target as HTMLElement).closest('input')) {
+        event.preventDefault();
+        event.stopPropagation();
+        select();
+      }
     }}>
     {selecting && select && <input className="chat-select-checkbox" type="checkbox"
       aria-label={'Выбрать сообщение ' + id} checked={selected} onChange={select}/>}
@@ -151,9 +152,10 @@ export default function ChatMessageMenu({as: Tag, id, className, reply, forward,
           items[next]?.focus();
         }
       }}>
-      {reply && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {dismiss(); reply();}}><Reply size={17}/>Ответить</button>}
+      {!selecting && reply && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {dismiss(); reply();}}><Reply size={17}/>Ответить</button>}
       {forward && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {dismiss(); forward();}}><Share2 size={16}/>Переслать</button>}
-      {select && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {selectingFromMenu.current = true; dismiss(); select();}}><ListChecks size={16}/>Выбрать</button>}
+      {download && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {dismiss(); download();}}><Download size={16}/>Скачать</button>}
+      {!selecting && select && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {selectingFromMenu.current = true; dismiss(); select();}}><ListChecks size={16}/>Выбрать</button>}
     </div>, document.body)}
   </Tag>;
 }
