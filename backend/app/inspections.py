@@ -928,14 +928,14 @@ def inspector_shared_response_download(appeal_id: int, photo_id: ResponsePhotoId
 
 
 @router.get("/shared-appeals/{appeal_id}/files/{file_id}")
-def inspector_shared_file(appeal_id: int, file_id: UUID, db: Db, user: InspectorUser):
+def inspector_shared_file(appeal_id: int, file_id: UUID, db: Db, user: InspectorUser, preview: bool = False):
     from app.appeal_files import file_response
 
     appeal = find_inspector_shared_appeal(db, user, appeal_id)
     if not db.scalar(select(AppealFile.id).where(AppealFile.id == str(file_id),
                      AppealFile.appeal_id == appeal.id, AppealFile.event_id.is_(None))):
         raise HTTPException(404)
-    return file_response(db, appeal, file_id)
+    return file_response(db, appeal, file_id, preview=preview)
 
 
 @router.get("/organizations/{organization_id}/appeals/notifications")
@@ -1086,11 +1086,11 @@ def appeal_photo_response(db, appeal, photo_id, variant):
 
 
 @router.get("/organizations/{organization_id}/appeals/{appeal_id}/files/{file_id}")
-def appeal_file(organization_id: UUID, appeal_id: int, file_id: UUID, db: Db, user: InspectorUser):
+def appeal_file(organization_id: UUID, appeal_id: int, file_id: UUID, db: Db, user: InspectorUser, preview: bool = False):
     from app.appeal_files import file_response
     authorized_organization(db, user, organization_id)
     appeal = find_inspector_appeal(db, organization_id, appeal_id, user)
-    return file_response(db, appeal, file_id, inspector=True)
+    return file_response(db, appeal, file_id, inspector=True, preview=preview)
 
 
 @router.post("/organizations/{organization_id}/appeals/{appeal_id}/deadline")

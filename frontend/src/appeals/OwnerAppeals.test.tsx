@@ -80,6 +80,27 @@ it('opens only the request tab in the shared task view', async () => {
   expect(vi.mocked(api).mock.calls.some(([path]) => path.includes('/events'))).toBe(false);
 });
 
+it('shows the document count and keeps the PDF, Word and Excel download links', async () => {
+  const names = ['Документ.PDF', 'План.doc', 'Акт.docx', 'Таблица.xls', 'Отчёт.xlsx'];
+  Object.assign(current, {files: names.map((name, index) => ({id: String(index), name, url: '/files/' + index,
+    ...(index === 0 ? {size_bytes: 2048, preview_url: '/files/0?preview=true'} : {}),
+  }))});
+  await act(async () => {
+    root.render(<MemoryRouter initialEntries={['/appeals?appeal=42']}><OwnerAppeals organization/></MemoryRouter>);
+    await tick();
+  });
+  expect(element.querySelector('.appeal-tab-documents')?.textContent).toBe('5');
+  const links = [...element.querySelectorAll('.appeal-documents a[aria-label^="Скачать"]')];
+  expect(links.map(link => link.getAttribute('aria-label'))).toEqual(names.map(name => 'Скачать ' + name));
+  expect(links.map(link => link.getAttribute('href'))).toEqual(names.map((_, index) => '/files/' + index));
+  const documents = [...element.querySelectorAll('.appeal-document')];
+  expect(documents.map(row => row.getAttribute('data-format'))).toEqual(['pdf', 'word', 'word', 'excel', 'excel']);
+  expect(documents.map(row => row.querySelector('.appeal-document-extension')?.textContent))
+    .toEqual(['PDF · 2 КБ', 'DOC', 'DOCX', 'XLS', 'XLSX']);
+  expect([...element.querySelectorAll('.appeal-documents a[target="_blank"]')].map(link => link.getAttribute('href')))
+    .toEqual(['/files/0?preview=true']);
+});
+
 it('downloads only the marked response photos from the shared task context menu', async () => {
   Object.assign(current, {status: 'RESOLVED', is_final: true, public_response: 'Работа выполнена',
     response_photos: ['first', 'second', 'third'].map(id => ({id, url: '/' + id, preview_url: '/preview/' + id}))});

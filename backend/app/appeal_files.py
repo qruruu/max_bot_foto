@@ -49,12 +49,17 @@ def store_files(db, appeal, files, event_id=None):
         db.add(AppealFile(id=str(uuid4()), appeal_id=appeal.id, event_id=event_id, **file))
 
 
-def file_dict(file, url):
-    return {"id": file.id, "name": file.name, "media_type": file.media_type,
-            "url": url(f"/{file.appeal_id}/files/{file.id}")}
+def file_dict(file, url, *, size_bytes=None):
+    path = url(f"/{file.appeal_id}/files/{file.id}")
+    result = {"id": file.id, "name": file.name, "media_type": file.media_type, "url": path}
+    if size_bytes is not None:
+        result["size_bytes"] = size_bytes
+        if file.media_type == "application/pdf":
+            result["preview_url"] = path + "?preview=true"
+    return result
 
 
-def file_response(db, appeal, file_id, *, user=None, inspector=False):
+def file_response(db, appeal, file_id, *, user=None, inspector=False, preview=False):
     file = db.get(AppealFile, str(file_id))
     if not file or file.appeal_id != appeal.id:
         raise HTTPException(404)
@@ -64,7 +69,8 @@ def file_response(db, appeal, file_id, *, user=None, inspector=False):
                           *visible_conditions(appeal, user=user, inspector=inspector)))
         if event is None:
             raise HTTPException(404)
-    disposition = "inline" if file.media_type == "image/jpeg" else "attachment"
+    inline = file.media_type == "image/jpeg" or (preview and file.media_type == "application/pdf")
+    disposition = "inline" if inline else "attachment"
     return Response(file.content, media_type=file.media_type, headers={"Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(file.name, safe='')}"})

@@ -8,6 +8,7 @@ import type { ClosePhoto, ResponsePhotoDraft } from './ResponsePhotoDraft';
 import { appealDecisions, appealStatuses, hasAppealDecision, isFinalAppeal } from './statuses';
 import { galleryPhoto } from './gallery';
 import TaskImageInput, { MAX_PHOTOS, pastedImages } from './TaskImageInput';
+import type { TaskDocument } from './TaskDocuments';
 
 export type ResultPhoto = {id: string; url: string; preview_url: string};
 export type AppealTask = {id: number; operator_id: number; operator_name: string; instruction?: string;
@@ -16,7 +17,7 @@ export type TaskRelation = {id: number; number: string; subject: string; status:
 export type WorkflowAppeal = {id: number; status: string; version: number; can_manage?: boolean; can_execute?: boolean;
   can_archive?: boolean; personal_archived?: boolean; is_public?: boolean; is_final?: boolean; resolved_at?: string | null; archived_at?: string | null; can_set_task_status?: boolean;
   submitted_by_inspector_name?: string; inspector_due_date?: string | null; parent_id?: number | null;
-  can_set_inspector_deadline?: boolean; files?: {id: string; name: string; url: string}[];
+  can_set_inspector_deadline?: boolean; files?: TaskDocument[];
   parent?: TaskRelation | null; children?: TaskRelation[];
   task?: AppealTask | null; task_history?: AppealTask[]; public_response?: string; response_photos?: ResultPhoto[]};
 

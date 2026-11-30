@@ -197,8 +197,16 @@ def test_optional_fields_documents_chat_audiences_and_deadline_enforcement(workf
     detail = inspectors[0].get(checked).json()
     assert detail['latitude'] is None and detail['category'] == ''
     assert detail['can_set_inspector_deadline'] and len(detail['photos']) == 1
-    assert inspectors[0].get(detail['files'][0]['url']).content == b'%PDF-1.7\ninstructions'
-    assert inspectors[1].get(detail['files'][0]['url']).status_code == 404
+    file = detail['files'][0]
+    content = b'%PDF-1.7\ninstructions'
+    assert file['size_bytes'] == len(content)
+    download = inspectors[0].get(file['url'])
+    preview = inspectors[0].get(file['preview_url'])
+    assert download.content == preview.content == content
+    assert download.headers['content-disposition'].startswith('attachment;')
+    assert preview.headers['content-disposition'].startswith('inline;')
+    assert inspectors[1].get(file['url']).status_code == 404
+    assert inspectors[1].get(file['preview_url']).status_code == 404
     assert owner.post(endpoint + '/assign', json={'operator_id': ids[0], 'expected_version': 1}).status_code == 200
     assigned = owner.get(endpoint).json()['task']
     assert assigned['due_date'] == str(due)

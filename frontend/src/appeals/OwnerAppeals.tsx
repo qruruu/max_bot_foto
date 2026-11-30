@@ -2,11 +2,12 @@ import LinkedText from '../LinkedText';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Building2, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Copy, FilterX, Inbox, LockKeyhole, MapPin, Maximize2, MessageCircle, Plus, RefreshCw, Search, Send, Settings, UserRound, Users, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Building2, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Copy, FilterX, Inbox, LockKeyhole, MapPin, Maximize2, MessageCircle, Paperclip, Plus, RefreshCw, Search, Send, Settings, UserRound, Users, X } from 'lucide-react';
 import { api, query as urlQuery } from '../api';
 import AppealActions from './AppealActions';
 import AppealModal from './AppealModal';
 import ResponsePhotoGallery from './ResponsePhotoGallery';
+import TaskDocuments from './TaskDocuments';
 import { useResponsePhotoDraft } from './ResponsePhotoDraft';
 import type { ResponsePhotoDraft } from './ResponsePhotoDraft';
 import AdminTaskForm from './AdminTaskForm';
@@ -340,7 +341,13 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
             document.getElementById('appeal-tab-' + next)?.focus();
           }
         }}>
-          <button id="appeal-tab-request" role="tab" aria-selected={detailTab === 'request'} aria-controls="appeal-panel-request" tabIndex={detailTab === 'request' ? 0 : -1} onClick={() => setDetailTab('request')}>{inspectionTask ? 'О задаче' : 'Заявка'}</button>
+          <button id="appeal-tab-request" role="tab" aria-selected={detailTab === 'request'} aria-controls="appeal-panel-request" tabIndex={detailTab === 'request' ? 0 : -1} onClick={() => setDetailTab('request')}>
+            {inspectionTask ? 'О задаче' : 'Заявка'}
+            {!!detail.files?.length && <>
+              <span className="appeal-tab-documents" aria-hidden="true"><Paperclip size={15}/>{detail.files.length}</span>
+              <span className="appeal-sr-only">Прикреплённых документов: {detail.files.length}</span>
+            </>}
+          </button>
           {canDiscussWithInspector && <button id="appeal-tab-inspector" role="tab" aria-selected={detailTab === 'inspector'} aria-controls="appeal-panel-work" tabIndex={detailTab === 'inspector' ? 0 : -1} onClick={() => setDetailTab('inspector')}>{readOnly ? inspectorChatTitle : 'Работа с проверяющим'}{unread.inspector > 0 && <span className="appeal-tab-count" aria-label={'Сообщений без ответа: ' + unread.inspector}>{unread.inspector}</span>}</button>}
           {!readOnly && <button id="appeal-tab-executor" role="tab" aria-selected={detailTab === 'executor'} aria-controls="appeal-panel-work" tabIndex={detailTab === 'executor' ? 0 : -1} onClick={() => setDetailTab('executor')}>{detail.can_execute ? 'Выполнение задачи' : 'Работа с исполнителем'}{unread.executor > 0 && <span className="appeal-tab-count" aria-label={'Сообщений без ответа: ' + unread.executor}>{unread.executor}</span>}</button>}
 
@@ -360,8 +367,8 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
                 <div><dt><CalendarDays size={18}/>Получено:</dt><dd>{moment(detail.created_at)}{detail.personal_archived && <small>В моём архиве</small>}</dd></div>
               </dl>
             </section>
+            {!!detail.files?.length && <TaskDocuments files={detail.files}/>}
             {detail.public_response && hasAppealDecision(detail) && <section className="panel"><h3>Итоговый ответ администратора</h3><p className="owner-appeal-text"><LinkedText>{detail.public_response}</LinkedText></p>{responsePhotos}</section>}
-            {!!detail.files?.length && <section className="panel"><h3>Документы задачи</h3>{detail.files.map(file => <p key={file.id}><a href={file.url}>{file.name}</a></p>)}</section>}
             {(detail.parent || !!detail.children?.length) && <section className="panel"><h3>Связанные задачи</h3>{detail.parent && <button onClick={() => openTask(detail.parent!.id)}>Родительская задача {detail.parent.number}</button>}{detail.children?.map(child => <div className="appeal-task" key={child.id}><button onClick={() => openTask(child.id)}>{child.number} · {child.subject}</button><p>{appealStatuses[child.status]}{!readOnly && ' · ' + (child.operator_name || 'Без исполнителя')}{child.due_date ? ' · до ' + new Date(child.due_date + 'T00:00:00').toLocaleDateString('ru-RU') : ''}</p>{(child.result || child.operator_result) && <p className="owner-appeal-text"><LinkedText>{child.result || child.operator_result}</LinkedText></p>}</div>)}</section>}
             {processingSummary}
             {!readOnly && <TaskChanges key={detail.id + ':' + detail.version} endpoint={endpoint + '/' + detail.id}/>}

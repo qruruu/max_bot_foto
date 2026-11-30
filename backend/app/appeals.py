@@ -421,14 +421,14 @@ def workspace_shared_response_download(appeal_id: int, photo_id: ResponsePhotoId
 
 
 @organization_router.get("/shared-view/{appeal_id}/files/{file_id}")
-def workspace_shared_file(appeal_id: int, file_id: UUID, user: AppealReader, tenant: Db):
+def workspace_shared_file(appeal_id: int, file_id: UUID, user: AppealReader, tenant: Db, preview: bool = False):
     from app.appeal_files import file_response
 
     with shared_workspace_appeal(appeal_id, user, tenant) as (db, appeal):
         if not db.scalar(select(AppealFile.id).where(AppealFile.id == str(file_id),
                          AppealFile.appeal_id == appeal.id, AppealFile.event_id.is_(None))):
             raise HTTPException(404)
-        return file_response(db, appeal, file_id)
+        return file_response(db, appeal, file_id, preview=preview)
 
 
 def work_types_for_appeal(db, appeal):

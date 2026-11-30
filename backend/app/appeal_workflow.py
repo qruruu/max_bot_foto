@@ -204,7 +204,8 @@ def workflow_detail(db, appeal, url, *, private, operator_id=None, show_assignme
                 "status": row.status, "is_final": is_final(row), "inspector_due_date": row.inspector_due_date,
                 "operator_name": current.operator_name if current else "", "due_date": current.due_date if current else None,
                 "result": row.public_response if has_decision(row) else "", "operator_result": current.result_comment if current else ""}
-    return {"files": [file_dict(file, url) for file in db.scalars(select(AppealFile).options(load_only(
+    return {"files": [file_dict(file, url, size_bytes=size) for file, size in db.execute(
+            select(AppealFile, func.octet_length(AppealFile.content)).options(load_only(
                 AppealFile.id, AppealFile.appeal_id, AppealFile.name, AppealFile.media_type)).where(
                 AppealFile.appeal_id == appeal.id, AppealFile.event_id.is_(None)))],
             "parent": relation(parent) if parent and operator_id is None and not shared else None,
@@ -1018,7 +1019,7 @@ def create_subtask(appeal_id: int, body: SubtaskInput, user: AppealReader):
 
 @organization_router.get("/{appeal_id}/files/{file_id}")
 @owner_router.get("/{appeal_id}/files/{file_id}")
-def download_file(appeal_id: int, file_id: UUID, user: AppealReader):
+def download_file(appeal_id: int, file_id: UUID, user: AppealReader, preview: bool = False):
     from app.appeal_files import file_response
     with control_session() as db:
-        return file_response(db, find_appeal(db, appeal_id, user=user), file_id, user=user)
+        return file_response(db, find_appeal(db, appeal_id, user=user), file_id, user=user, preview=preview)
