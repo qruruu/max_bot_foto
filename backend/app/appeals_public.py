@@ -1,14 +1,22 @@
 """Public deployment exposes no operator authentication, documentation or private API."""
 
+import re
+
 from fastapi import FastAPI, HTTPException
 from starlette.responses import JSONResponse
 
 from app import appeal_workflow  # noqa: F401 - registers map intake and public wall
+from app.appeal_files import MAX_DOCUMENT_BYTES, MAX_DOCUMENTS
 from app.appeal_images import MAX_PHOTO_BYTES, MAX_PHOTOS
 from app.appeal_seo import router as seo_router
 from app.appeal_sharing import router as sharing_router
 from app.appeals import public_router
+from app.request_timing import RequestTiming
 from app.security_telemetry import SecurityTelemetry
+
+TASK_UPLOAD = re.compile(
+    r"(?:/org/[0-9a-f-]{36})?/api/appeals/internal-tasks|/api/inspection/organizations/[0-9a-f-]{36}/appeals"
+)
 
 
 class AppealBodyLimit:
@@ -19,6 +27,8 @@ class AppealBodyLimit:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         maximum = MAX_PHOTO_BYTES * MAX_PHOTOS + 128 * 1024
+        if scope["method"] == "POST" and TASK_UPLOAD.fullmatch(scope["path"].rstrip("/")):
+            maximum += MAX_DOCUMENTS * MAX_DOCUMENT_BYTES
         headers = dict(scope.get("headers", []))
         try:
             length = int(headers.get(b"content-length", b"0"))
@@ -45,6 +55,7 @@ app.include_router(sharing_router)
 app.include_router(seo_router)
 app.add_middleware(SecurityTelemetry)
 app.add_middleware(AppealBodyLimit)
+app.add_middleware(RequestTiming)
 
 
 @app.middleware("http")

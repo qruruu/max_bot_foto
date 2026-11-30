@@ -128,6 +128,7 @@ from app.photo_scope import active_cohort, active_cohort_condition
 from app.preview_admission import PreviewAdmission
 from app.receiver import connection_status, received
 from app.reports import export_excel, filtered, photo_dict, photo_list_position, summarize
+from app.request_timing import RequestTiming
 from app.schemas import (
     ChatInput,
     DistrictInput,
@@ -183,6 +184,7 @@ app.add_middleware(PreviewAdmission)
 app.add_middleware(PhotoMapAdmission)
 app.add_middleware(PhotoDownloadAdmission)
 app.add_middleware(AppealBodyLimit)
+app.add_middleware(RequestTiming)
 Filters = Annotated[PhotoFilters, Query()]
 
 

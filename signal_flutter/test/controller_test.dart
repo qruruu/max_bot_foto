@@ -118,13 +118,20 @@ void main() {
       expect(browser.draft!.photos.length, 2);
       c.beginPhotoDrop();
       await c.finishPhotoDrop([photo(), photo()]);
-      expect(c.photos.length, 2);
-      expect(c.error, contains('трёх'));
+      expect(c.photos.length, 4);
+      c.beginPhotoDrop();
+      await c.finishPhotoDrop(List.generate(6, (_) => photo()));
+      expect(c.photos.length, 10);
+      expect(browser.draft!.photos.length, 10);
+      c.beginPhotoDrop();
+      await c.finishPhotoDrop([photo()]);
+      expect(c.photos.length, 10);
+      expect(c.error, contains('10 фотографий'));
       expect(c.preparing, isFalse);
       c.beginPhotoDrop();
       c.failPhotoDrop('Не удалось прочитать фотографию');
       expect(c.preparing, isFalse);
-      expect(c.photos.length, 2);
+      expect(c.photos.length, 10);
       c.dispose();
     },
   );

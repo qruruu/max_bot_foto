@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.appeal_images import MAX_PHOTO_BYTES, prepare_upload
 from app.models import AppealEvent, AppealFile
 
+MAX_DOCUMENTS = 5
 MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
 
 

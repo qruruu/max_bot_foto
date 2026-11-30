@@ -73,7 +73,7 @@ test('photo drop respects remaining slots and unregisters when the form is close
   await h.handlers.get('drop')(h.event([h.file, h.file]));
   assert.equal(started, 1);
   assert.equal(received, 0);
-  assert.match(error, /трёх фотографий/);
+  assert.match(error, /10 фотографий/);
   h.adapter.unregisterDropTarget(id);
   const dropped = h.event([h.file]);
   await h.handlers.get('drop')(dropped);

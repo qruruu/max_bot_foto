@@ -31,6 +31,7 @@ from app.appeal_events import (
     mark_comments_read,
     record_event,
 )
+from app.appeal_files import MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, prepare_document
 from app.appeal_images import MAX_PHOTO_BYTES, MAX_PHOTOS, prepare_upload
 from app.appeal_photo_download import ResponsePhotoIds, response_photo_download
 from app.appeal_search import appeal_search
@@ -356,7 +357,7 @@ def save_gallery(token, body, photos):
 
 
 async def multipart(request, schema, *, require_photos=True, documents=None):
-    async with request.form(max_files=MAX_PHOTOS + (5 if documents is not None else 0), max_fields=1, max_part_size=32 * 1024) as form:
+    async with request.form(max_files=MAX_PHOTOS + (MAX_DOCUMENTS if documents is not None else 0), max_fields=1, max_part_size=32 * 1024) as form:
         metadata, files = form.get("metadata"), form.getlist("photos")
         if not isinstance(metadata, str) or set(form) - ({"metadata", "photos", "documents"} if documents is not None else {"metadata", "photos"}) or (require_photos and not files):
             raise HTTPException(422, "Заполните форму и приложите фотографии")
@@ -367,9 +368,8 @@ async def multipart(request, schema, *, require_photos=True, documents=None):
         if len(files) > MAX_PHOTOS:
             raise HTTPException(422, f"Можно приложить до {MAX_PHOTOS} фотографий")
         if documents is not None:
-            from app.appeal_files import MAX_DOCUMENT_BYTES, prepare_document
             uploads = form.getlist("documents")
-            if len(uploads) > 5:
+            if len(uploads) > MAX_DOCUMENTS:
                 raise HTTPException(422, "Можно приложить до пяти документов")
             for file in uploads:
                 if not isinstance(file, UploadFile):

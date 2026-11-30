@@ -257,3 +257,29 @@ def test_expired_mobile_draft_can_keep_its_questionnaire_and_photos_but_needs_ne
             headers={**HEADERS, "x-capture-token": session["token"]})
         assert resumed.status_code == 200 and resumed.json()["expired"] and resumed.json()["submitted"] is None
         assert send(citizen, session).status_code == 409
+
+
+def test_task_upload_budget_includes_five_documents():
+    from fastapi import FastAPI
+
+    from app.appeal_files import MAX_DOCUMENT_BYTES, MAX_DOCUMENTS
+    from app.appeals_public import AppealBodyLimit
+
+    app = FastAPI()
+    app.add_middleware(AppealBodyLimit)
+    org = "00000000-0000-0000-0000-000000000001"
+    task_paths = [f"/org/{org}/api/appeals/internal-tasks", f"/api/inspection/organizations/{org}/appeals"]
+    public_path = "/api/public/appeals/submissions"
+
+    def accepted():
+        return {"ok": True}
+
+    for path in [*task_paths, public_path]:
+        app.post(path)(accepted)
+    photos = MAX_PHOTO_BYTES * MAX_PHOTOS + 128 * 1024
+    combined = photos + MAX_DOCUMENT_BYTES * MAX_DOCUMENTS
+    with TestClient(app) as client:
+        for path in task_paths:
+            assert client.post(path, headers={"content-length": str(combined)}).status_code == 200
+            assert client.post(path, headers={"content-length": str(combined + 1)}).status_code == 413
+        assert client.post(public_path, headers={"content-length": str(photos + 1)}).status_code == 413

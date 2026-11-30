@@ -98,7 +98,7 @@
         input.oncancel = () => resolve([]);
         input.click();
       });
-      if (files.length > remaining) throw new Error('Можно приложить до трёх фотографий');
+      if (files.length > remaining) throw new Error('Можно приложить до 10 фотографий');
       return JSON.stringify(await Promise.all(files.map(preparePhoto)));
     } finally {input.remove();}
   }
@@ -132,7 +132,7 @@
     if (target.busy) return;
     target.busy = true; target.started();
     try {
-      if (files.length > bounds.remaining) throw new Error('Можно приложить до трёх фотографий');
+      if (files.length > bounds.remaining) throw new Error('Можно приложить до 10 фотографий');
       const photos = await Promise.all(files.map(preparePhoto));
       await target.photos(JSON.stringify(photos));
     } catch (error) {

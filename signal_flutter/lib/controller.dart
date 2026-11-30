@@ -4,6 +4,8 @@ import 'api.dart';
 import 'browser.dart';
 import 'models.dart';
 
+const maxAppealPhotos = 10;
+
 class SignalController extends ChangeNotifier {
   SignalController({required this.api, required this.browser})
     : form = AppealForm(city: browser.location.queryParameters['city'] ?? ''),
@@ -323,9 +325,9 @@ class SignalController extends ChangeNotifier {
     error = null;
     _notify();
     try {
-      final added = await browser.pickPhotos(3 - photos.length);
-      if (added.length + photos.length > 3) {
-        throw AppealRequestError('Можно приложить до трёх фотографий');
+      final added = await browser.pickPhotos(maxAppealPhotos - photos.length);
+      if (added.length + photos.length > maxAppealPhotos) {
+        throw AppealRequestError('Можно приложить до $maxAppealPhotos фотографий');
       }
       photos = [...photos, ...added];
       await _persist();
@@ -348,8 +350,8 @@ class SignalController extends ChangeNotifier {
   Future<void> finishPhotoDrop(List<LocalPhoto> added) async {
     if (_disposed) return;
     try {
-      if (added.length + photos.length > 3) {
-        throw AppealRequestError('Можно приложить до трёх фотографий');
+      if (added.length + photos.length > maxAppealPhotos) {
+        throw AppealRequestError('Можно приложить до $maxAppealPhotos фотографий');
       }
       photos = [...photos, ...added];
       await _persist();

@@ -231,7 +231,7 @@ class _IntakeScreenState extends State<IntakeScreen> {
             ),
           ),
           Text(
-            '${c.photos.length} / 3',
+            '${c.photos.length} / $maxAppealPhotos',
             style: const TextStyle(fontSize: 12, color: muted),
           ),
         ],
@@ -243,8 +243,8 @@ class _IntakeScreenState extends State<IntakeScreen> {
             : null,
         child: desktop
             ? c.browser.photoDropTarget(
-                remaining: 3 - c.photos.length,
-                enabled: !c.locked && c.photos.length < 3,
+                remaining: maxAppealPhotos - c.photos.length,
+                enabled: !c.locked && c.photos.length < maxAppealPhotos,
                 onStart: c.beginPhotoDrop,
                 onPhotos: c.finishPhotoDrop,
                 onError: c.failPhotoDrop,
@@ -760,7 +760,7 @@ class _Photos extends StatelessWidget {
                 ),
               ),
             ),
-            if (c.photos.length < 3)
+            if (c.photos.length < maxAppealPhotos)
               SizedBox(width: width, height: width, child: add()),
           ],
         );

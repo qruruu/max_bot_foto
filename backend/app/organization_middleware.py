@@ -94,7 +94,10 @@ class OrganizationsMiddleware:
             child["state"] = {**scope.get("state", {}), "platform_login_session": owner_session,
                               "workspace_token_hash": token_hash}
             with organization_scope(organization):
-                return await self.app(child, receive, send)
+                try:
+                    return await self.app(child, receive, send)
+                finally:
+                    scope["route"] = child.get("route")
         if path.startswith("/api/") and not (
             path.startswith(("/api/platform/", "/api/auth/", "/api/inspection/", "/api/public/appeals", "/api/integration/v1"))
             or path in {"/api/webhooks/max", "/api/health"}
