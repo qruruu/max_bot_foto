@@ -1,7 +1,7 @@
 import LinkedText from '../LinkedText';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Building2, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Copy, FilterX, Inbox, LockKeyhole, MapPin, Maximize2, MessageCircle, Paperclip, Plus, RefreshCw, Search, Send, Settings, UserRound, Users, X } from 'lucide-react';
 import { api, query as urlQuery } from '../api';
 import AppealActions from './AppealActions';
@@ -14,6 +14,7 @@ import AdminTaskForm from './AdminTaskForm';
 import type { WorkflowAppeal } from './AppealActions';
 import AppealDiscussion from './AppealDiscussion';
 import AppealForward, { AppealForwardMenu, MAX_SHARED_TASKS, type AppealMenuTarget } from './AppealForward';
+import AppealPhotoMap from './AppealPhotoMap';
 import AppealLocation from './AppealLocation';
 import AppealStatistics from './AppealStatistics';
 import AppealSourceFilter from './AppealSourceFilter';
@@ -30,7 +31,7 @@ type Appeal = {id: number; number: string; city: string; address: string; place:
   organization_hint: string; contact: string; photo_count: number; status: Status; owner_note: string; version: number;
   created_at: string; updated_at: string; preview_url: string; source?: AppealSource; submitted_by_inspector_name?: string; unanswered_comments?: number;
   parent_id?: number | null; inspector_due_date?: string | null; child_count?: number; due_date?: string | null; operator_name?: string; overdue?: boolean; can_share?: boolean};
-type Photo = {id: string; url: string; preview_url: string; original_url: string; captured_at: string; latitude: number; longitude: number; accuracy: number};
+type Photo = {stamp_latitude?: number | null; stamp_longitude?: number | null; stamp_pending?: boolean; id: string; url: string; preview_url: string; original_url: string; captured_at: string; latitude: number; longitude: number; accuracy: number};
 type Detail = Appeal & WorkflowAppeal & {photos: Photo[]; cancelled_by_inspector?: boolean; latitude?: number; longitude?: number; yandex_maps_api_key?: string};
 type Page = {items: Appeal[]; total: number; page: number; page_size: number; categories: Record<string, string>; public_url: string; yandex_maps_api_key?: string; can_manage?: boolean; can_execute?: boolean; filter_options?: AppealFilterOptions};
 type WorkType = {code: string; name: string};
@@ -138,6 +139,20 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
     }, 10_000) : undefined;
     return () => {controller.abort(); window.clearInterval(timer);};
   }, [selected, revision, endpoint, refreshKey, readOnly]);
+
+  const pendingStamps = detail?.id === selected && detail?.photos.some(photo => photo.stamp_pending);
+  useEffect(() => {
+    if (!pendingStamps || !selected) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const item = await api<Detail>(endpoint + '/' + selected, 'GET', undefined, controller.signal);
+        if (!controller.signal.aborted) setDetail(current => current?.id === selected ? {...current, photos: item.photos} : current);
+      } catch { /* Retry on the next refresh. */ }
+    }, 15000);
+    return () => {controller.abort(); window.clearInterval(timer);};
+  }, [pendingStamps, selected, endpoint]);
 
   const appealPath = endpoint + '/' + selected;
   const responsePhotos = detail?.id === selected && <ResponsePhotoGallery key={appealPath} path={appealPath}
@@ -287,6 +302,10 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
     setSelectedTasks(current => current.includes(id) ? current.filter(value => value !== id)
       : current.length < MAX_SHARED_TASKS ? [...current, id] : current);
   }
+  if (params.get('photo_map') === '1' && selected) {
+    return detail?.id === selected ? <AppealPhotoMap photos={detail.photos} number={detail.number}
+      apiKey={detail.yandex_maps_api_key || data?.yandex_maps_api_key || ''}/> : <p>{error || 'Загружаем фотографии…'}</p>;
+  }
   return <section className={`owner-appeals${readOnly ? ' inspector-task-view' : ''}`}>
     {selected === null && <header className="page-header"><h1>{sharedOnly ? 'Пересланные задачи' : showStatistics ? 'Статистика обращений' : 'Обращения'}</h1>
       <div className="appeal-header-actions">
@@ -371,6 +390,9 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
             {detail.public_response && hasAppealDecision(detail) && <section className="panel"><h3>Итоговый ответ администратора</h3><p className="owner-appeal-text"><LinkedText>{detail.public_response}</LinkedText></p>{responsePhotos}</section>}
             {(detail.parent || !!detail.children?.length) && <section className="panel"><h3>Связанные задачи</h3>{detail.parent && <button onClick={() => openTask(detail.parent!.id)}>Родительская задача {detail.parent.number}</button>}{detail.children?.map(child => <div className="appeal-task" key={child.id}><button onClick={() => openTask(child.id)}>{child.number} · {child.subject}</button><p>{appealStatuses[child.status]}{!readOnly && ' · ' + (child.operator_name || 'Без исполнителя')}{child.due_date ? ' · до ' + new Date(child.due_date + 'T00:00:00').toLocaleDateString('ru-RU') : ''}</p>{(child.result || child.operator_result) && <p className="owner-appeal-text"><LinkedText>{child.result || child.operator_result}</LinkedText></p>}</div>)}</section>}
             {processingSummary}
+            {detail.photos.some(p => p.stamp_latitude != null && p.stamp_longitude != null) &&
+              <Link className="button" target="_blank" rel="noopener noreferrer" to={{pathname: location.pathname,
+                search: new URLSearchParams([...params, ['photo_map', '1']]).toString()}}>Посмотреть карту с фотографиями</Link>}
             {!readOnly && <TaskChanges key={detail.id + ':' + detail.version} endpoint={endpoint + '/' + detail.id}/>}
           </div>
           <div className="owner-appeal-photos">

@@ -236,9 +236,9 @@ def appeal_dict(appeal):
 
 def photo_dict(photo):
     url = private_url(f"/{photo.appeal_id}/photos/{photo.id}")
-    return {"id": photo.id, "preview_url": url + "?variant=preview", "url": url,
+    return {"id": photo.id, "stamp_pending": photo.stamp_due_at is not None, "preview_url": url + "?variant=preview", "url": url,
             "original_url": url + "?variant=original", **{key: getattr(photo, key) for key in (
-                "captured_at", "latitude", "longitude", "accuracy", "width", "height")}}
+                "captured_at", "latitude", "longitude", "stamp_latitude", "stamp_longitude", "accuracy", "width", "height")}}
 
 
 @owner_router.get("")
@@ -306,7 +306,7 @@ def appeal_detail(appeal_id: int, user: AppealReader, tenant: Db):
                 "cancelled_by_inspector": user.role == "ADMIN_OPERATOR" and cancelled_by_inspector(db, appeal),
                 "photos": [photo_dict(photo) for photo in db.scalars(select(AppealPhoto).options(load_only(
             AppealPhoto.id, AppealPhoto.appeal_id, AppealPhoto.captured_at, AppealPhoto.latitude,
-            AppealPhoto.longitude, AppealPhoto.accuracy, AppealPhoto.width, AppealPhoto.height,
+            AppealPhoto.longitude, AppealPhoto.stamp_due_at, AppealPhoto.stamp_latitude, AppealPhoto.stamp_longitude, AppealPhoto.accuracy, AppealPhoto.width, AppealPhoto.height,
         )).where(AppealPhoto.appeal_id == appeal.id).order_by(AppealPhoto.position))]}
 
 

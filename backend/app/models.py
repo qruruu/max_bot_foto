@@ -253,6 +253,9 @@ class AppealFile(Base):
 
 class AppealPhoto(Base):
     __tablename__ = "appeal_photos"
+    stamp_latitude: Mapped[float | None] = mapped_column(Float)
+    stamp_longitude: Mapped[float | None] = mapped_column(Float)
+    stamp_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     appeal_id: Mapped[int] = mapped_column(ForeignKey("citizen_appeals.id"), index=True)
     position: Mapped[int] = mapped_column(Integer)
@@ -266,7 +269,8 @@ class AppealPhoto(Base):
     longitude: Mapped[float | None] = mapped_column(Float)
     accuracy: Mapped[float] = mapped_column(Float)
     position_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    __table_args__ = (UniqueConstraint("appeal_id", "position"),)
+    __table_args__ = (UniqueConstraint("appeal_id", "position"),
+                      Index("ix_appeal_stamp_due", "stamp_due_at", "id", postgresql_where=text("stamp_due_at IS NOT NULL")))
 
 
 class AppealCaptureSession(Base):

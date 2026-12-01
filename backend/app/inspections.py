@@ -829,7 +829,7 @@ def restricted_appeal(db, appeal, *, shared_root=None):
     from app.appeal_workflow import workflow_detail
     from app.appeals import appeal_source
     photos = list(db.scalars(select(AppealPhoto).options(load_only(
-        AppealPhoto.id, AppealPhoto.captured_at, AppealPhoto.latitude, AppealPhoto.longitude, AppealPhoto.accuracy,
+        AppealPhoto.id, AppealPhoto.captured_at, AppealPhoto.latitude, AppealPhoto.longitude, AppealPhoto.stamp_due_at, AppealPhoto.stamp_latitude, AppealPhoto.stamp_longitude, AppealPhoto.accuracy,
     )).where(AppealPhoto.appeal_id == appeal.id).order_by(AppealPhoto.position)))
     shared = shared_root is not None
     root = shared_root or f"/api/inspection/organizations/{appeal.organization_id}/appeals"
@@ -845,10 +845,10 @@ def restricted_appeal(db, appeal, *, shared_root=None):
             and not db.scalar(select(CitizenAppeal.id).where(CitizenAppeal.parent_id == appeal.id).limit(1)),
         "can_set_inspector_deadline": not shared and bool(appeal.submitted_by_inspector_id) and not appeal.parent_id,
         "preview_url": f"{root}/{appeal.id}/photos/{photos[0].id}?variant=preview" if photos else None,
-        "photos": [{"id": p.id, "url": f"{root}/{appeal.id}/photos/{p.id}",
+        "photos": [{"id": p.id, "stamp_pending": p.stamp_due_at is not None, "url": f"{root}/{appeal.id}/photos/{p.id}",
                     "preview_url": f"{root}/{appeal.id}/photos/{p.id}?variant=preview",
                     "original_url": f"{root}/{appeal.id}/photos/{p.id}?variant=original",
-                    **{key: getattr(p, key) for key in ("captured_at", "latitude", "longitude", "accuracy")}}
+                    **{key: getattr(p, key) for key in ("captured_at", "latitude", "longitude", "stamp_latitude", "stamp_longitude", "accuracy")}}
                    for p in photos]}
 
 

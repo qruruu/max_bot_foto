@@ -135,7 +135,11 @@ def main(kinds: list[str] | None = None):
     log.info("Worker started")
     while not stop:
         try:
-            if not run_workspaces_once(kinds):
+            worked = run_workspaces_once(kinds)
+            if kinds is None:
+                from app.appeal_stamp import recognize_next
+                worked = recognize_next() or worked
+            if not worked:
                 time.sleep(settings().worker_idle_seconds)
         except Exception as exc:
             log.error("worker_error=%s", error_code(exc))
