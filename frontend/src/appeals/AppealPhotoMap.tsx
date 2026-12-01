@@ -1,40 +1,54 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPhotoMarkerLayout } from '../photoMapMarker';
-import { escapeMapLabel, loadYandexMaps, type YMap } from '../yandexMaps';
-import '../photo-map.css';
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import PhotoMapPanel from '../PhotoMapPanel';
 
-type Photo = {id: string; preview_url: string; original_url: string; stamp_latitude?: number | null; stamp_longitude?: number | null};
+type Appeal = {
+  number: string;
+  work_type_name: string;
+  yandex_maps_api_key: string;
+  photos: {
+    preview_url: string;
+    original_url: string;
+    captured_at: string;
+    stamp_latitude: number | null;
+    stamp_longitude: number | null;
+  }[];
+};
 
-export default function AppealPhotoMap({photos, apiKey, number}: {photos: Photo[]; apiKey: string; number: string}) {
-  const canvas = useRef<HTMLDivElement>(null);
+const allowedEndpoint = /^\/(?:appeals(?:\/shared-view)?|platform\/appeals|inspection\/(?:shared-appeals|organizations\/[0-9a-f-]{36}\/appeals))$/;
+
+export default function AppealPhotoMap() {
+  const params = new URLSearchParams(window.location.search);
+  const endpoint = params.get('endpoint') || '';
+  const id = params.get('appeal') || '';
+  const valid = allowedEndpoint.test(endpoint) && /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
+  const [detail, setDetail] = useState<Appeal>();
   const [error, setError] = useState('');
   useEffect(() => {
-    let closed = false;
-    let map: YMap | undefined;
-    loadYandexMaps(apiKey).then(sdk => {
-      if (closed || !canvas.current) return;
-      const features = photos.flatMap((p, i) => p.stamp_latitude == null || p.stamp_longitude == null ? [] : [{
-        type: 'Feature' as const, id: i, geometry: {type: 'Point' as const, coordinates: [p.stamp_longitude, p.stamp_latitude] as [number, number]},
-        properties: {photoPreviewUrl: p.preview_url, photoLabel: 'Фото ' + (i + 1), clusterCaption: 'Фото ' + (i + 1),
-          balloonContentBody: `<a href="${escapeMapLabel(p.original_url)}" target="_blank" rel="noreferrer"><img class="map-photo-preview" src="${escapeMapLabel(p.preview_url)}" alt="Фото ${i+1}"/></a>`},
-      }]);
-      if (!features.length) return;
-      setError('');
-      map = new sdk.Map(canvas.current, {center: features[0].geometry.coordinates, zoom: 17, controls: ['zoomControl','fullscreenControl']});
-      const layout = createPhotoMarkerLayout(sdk);
-      const points = new sdk.ObjectManager({clusterize: true, geoObjectIconLayout: layout, clusterIconLayout: layout,
-        geoObjectIconShape: {type: 'Rectangle', coordinates: [[-28,-64],[28,0]]},
-        clusterIconShape: {type: 'Rectangle', coordinates: [[-28,-73],[37,0]]}});
-      points.add({type: 'FeatureCollection', features});
-      map.geoObjects.add(points);
-      const bounds = points.getBounds();
-      if (bounds && features.length > 1) map.setBounds(bounds, {checkZoomRange: true, zoomMargin: 40});
-    }).catch(reason => {if (!closed) setError(reason.message);});
-    return () => {closed = true; map?.destroy();};
-  }, [apiKey, photos]);
-  return <section><h1>Карта фотографий · {number}</h1>{error && <p role="alert">{error}</p>}
-    <div ref={canvas} className="photo-map-canvas" style={{height:'55vh'}} aria-label="Места съёмки"/>
-    <div className="appeal-evidence">{photos.map((p,i) => p.stamp_latitude != null && p.stamp_longitude != null &&
-      <a key={p.id} href={p.original_url} target="_blank" rel="noreferrer">
-        <img src={p.preview_url} loading="lazy" alt={'Фото ' + (i+1)}/>{p.stamp_latitude}, {p.stamp_longitude}</a>)}</div></section>;
+    if (!valid) return;
+    const controller = new AbortController();
+    api<Appeal>(endpoint + '/' + id, 'GET', undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) {
+        document.title = 'Карта фотографий · ' + result.number;
+        setDetail(result);
+      }
+    }).catch(reason => {if (!controller.signal.aborted) setError(reason.message);});
+    return () => controller.abort();
+  }, [valid, endpoint, id]);
+
+  const photos = useMemo(() => detail?.photos.flatMap((photo, index) =>
+    photo.stamp_latitude == null || photo.stamp_longitude == null ? [] : [{
+      id: index + 1, latitude: photo.stamp_latitude, longitude: photo.stamp_longitude,
+      photo_date: null, photo_time: null, received_at: photo.captured_at,
+      work_type_name: detail.work_type_name, preview_url: photo.preview_url, original_url: photo.original_url,
+    }]), [detail]);
+
+  if (!valid || error) return <p role="alert">{error || 'Некорректная ссылка на карту фотографий.'}</p>;
+  if (!detail || !photos) return <p role="status">Открываем карту фотографий…</p>;
+  if (!photos.length) return <p role="status">На фотографиях обращения пока нет распознанных координат.</p>;
+  return <main className="photo-map-entry">
+    <PhotoMapPanel endpoint={endpoint} filterQuery="" revision={0} listAction={null}
+      apiKey={detail.yandex_maps_api_key} timezone="Asia/Yekaterinburg" localPhotos={photos}
+      photoHref={photoId => photos.find(photo => photo.id === photoId)!.original_url}/>
+  </main>;
 }

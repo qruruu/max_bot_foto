@@ -212,7 +212,8 @@ def workflow_detail(db, appeal, url, *, private, operator_id=None, show_assignme
                 "result": row.public_response if has_decision(row) else "", "operator_result": current.result_comment if current else ""}
     response_ids = [photo.id for photo in attachments if photo.published]
     response_ids.extend(db.scalars(published_chat_ids(appeal.id).order_by(AppealFile.event_id, AppealFile.id)))
-    return {"files": [file_dict(file, url, size_bytes=size) for file, size in db.execute(
+    return {"yandex_maps_api_key": base_settings().yandex_maps_api_key,
+            "files": [file_dict(file, url, size_bytes=size) for file, size in db.execute(
             select(AppealFile, func.octet_length(AppealFile.content)).options(load_only(
                 AppealFile.id, AppealFile.appeal_id, AppealFile.name, AppealFile.media_type)).where(
                 AppealFile.appeal_id == appeal.id, AppealFile.event_id.is_(None)))],

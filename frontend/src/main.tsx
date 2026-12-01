@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
+import AppealPhotoMap from './appeals/AppealPhotoMap';
 import Application from './Application';
 import { workspacePrefix } from './workspace';
 import { ThemeProvider } from './theme';
@@ -12,4 +13,7 @@ import './notifications.css';
 import './settings.css';
 import './sidebar.css';
 import './workspace-ui.css';
-ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><ThemeProvider><BrowserRouter basename={workspacePrefix() || '/'}><Application/><UpdateNotice/></BrowserRouter></ThemeProvider></React.StrictMode>);
+const workspace = workspacePrefix();
+const photoMap = window.location.pathname === workspace + '/appeal-photo-map';
+
+ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><ThemeProvider><BrowserRouter basename={workspace || '/'}>{photoMap ? <AppealPhotoMap/> : <><Application/><UpdateNotice/></>}</BrowserRouter></ThemeProvider></React.StrictMode>);

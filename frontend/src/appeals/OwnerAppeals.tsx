@@ -1,7 +1,7 @@
 import LinkedText from '../LinkedText';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Building2, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Copy, FilterX, Inbox, LockKeyhole, MapPin, Maximize2, MessageCircle, Paperclip, Plus, RefreshCw, Search, Send, Settings, UserRound, Users, X } from 'lucide-react';
 import { api, query as urlQuery } from '../api';
 import AppealActions from './AppealActions';
@@ -14,7 +14,7 @@ import AdminTaskForm from './AdminTaskForm';
 import type { WorkflowAppeal } from './AppealActions';
 import AppealDiscussion from './AppealDiscussion';
 import AppealForward, { AppealForwardMenu, MAX_SHARED_TASKS, type AppealMenuTarget } from './AppealForward';
-import AppealPhotoMap from './AppealPhotoMap';
+import { workspaceUrl } from '../workspace';
 import AppealLocation from './AppealLocation';
 import AppealStatistics from './AppealStatistics';
 import AppealSourceFilter from './AppealSourceFilter';
@@ -302,10 +302,6 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
     setSelectedTasks(current => current.includes(id) ? current.filter(value => value !== id)
       : current.length < MAX_SHARED_TASKS ? [...current, id] : current);
   }
-  if (params.get('photo_map') === '1' && selected) {
-    return detail?.id === selected ? <AppealPhotoMap photos={detail.photos} number={detail.number}
-      apiKey={detail.yandex_maps_api_key || data?.yandex_maps_api_key || ''}/> : <p>{error || 'Загружаем фотографии…'}</p>;
-  }
   return <section className={`owner-appeals${readOnly ? ' inspector-task-view' : ''}`}>
     {selected === null && <header className="page-header"><h1>{sharedOnly ? 'Пересланные задачи' : showStatistics ? 'Статистика обращений' : 'Обращения'}</h1>
       <div className="appeal-header-actions">
@@ -391,8 +387,10 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
             {(detail.parent || !!detail.children?.length) && <section className="panel"><h3>Связанные задачи</h3>{detail.parent && <button onClick={() => openTask(detail.parent!.id)}>Родительская задача {detail.parent.number}</button>}{detail.children?.map(child => <div className="appeal-task" key={child.id}><button onClick={() => openTask(child.id)}>{child.number} · {child.subject}</button><p>{appealStatuses[child.status]}{!readOnly && ' · ' + (child.operator_name || 'Без исполнителя')}{child.due_date ? ' · до ' + new Date(child.due_date + 'T00:00:00').toLocaleDateString('ru-RU') : ''}</p>{(child.result || child.operator_result) && <p className="owner-appeal-text"><LinkedText>{child.result || child.operator_result}</LinkedText></p>}</div>)}</section>}
             {processingSummary}
             {detail.photos.some(p => p.stamp_latitude != null && p.stamp_longitude != null) &&
-              <Link className="button" target="_blank" rel="noopener noreferrer" to={{pathname: location.pathname,
-                search: new URLSearchParams([...params, ['photo_map', '1']]).toString()}}>Посмотреть карту с фотографиями</Link>}
+              <a className="button" target="_blank" rel="noopener noreferrer"
+                href={workspaceUrl('/appeal-photo-map?' + new URLSearchParams({endpoint, appeal: String(detail.id)}))}>
+                Посмотреть карту с фотографиями
+              </a>}
             {!readOnly && <TaskChanges key={detail.id + ':' + detail.version} endpoint={endpoint + '/' + detail.id}/>}
           </div>
           <div className="owner-appeal-photos">

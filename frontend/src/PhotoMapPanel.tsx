@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Camera, Check, LocateFixed } from 'lucide-react';
 import { dateLabel } from './api';
 import { loadPhotoMap, mapPreviewUrl, previewMarkerProperties, viewportBounds, type MapPage, type MapPhoto } from './photoMapData';
 import { createPhotoMarkerLayout } from './photoMapMarker';
 import { loadYandexMaps, type MapFeature, type YMap, type YMapEvent, type YObjectManager } from './yandexMaps';
 import type { PhotoBatchActions } from './PhotoBatchActions';
+import { useSequentialPreviews } from './useSequentialPreviews';
 import './photo-map.css';
 
 const city = [72.603, 61.099];
@@ -27,6 +28,7 @@ type Props = {
   active?: boolean;
   previewMarkers?: boolean;
   batch?: PhotoBatchActions;
+  localPhotos?: MapPhoto[];
 };
 
 function feature(photo: MapPhoto): MapFeature {
@@ -34,7 +36,7 @@ function feature(photo: MapPhoto): MapFeature {
 }
 
 export default function PhotoMapPanel({
-  endpoint, filterQuery, apiKey, revision, timezone, photoHref, openPhoto, listAction, children, active = true, previewMarkers = false, batch,
+  endpoint, filterQuery, apiKey, revision, timezone, photoHref, openPhoto, listAction, children, active = true, previewMarkers = false, batch, localPhotos,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const cards = useRef<HTMLDivElement>(null);
@@ -54,8 +56,19 @@ export default function PhotoMapPanel({
   const [retry, setRetry] = useState(0);
   const selectionScope = [endpoint, filterQuery, revision, after].join('|');
   const [selected, setSelected] = useState<{scope: string; id: number; fromMap: boolean}>();
-  const page = data?.request === request ? data.page : undefined;
+  const localPage = useMemo(() => {
+    if (!localPhotos) return undefined;
+    if (!bounds) return {items: localPhotos, next_after_id: null};
+    const [west, south, east, north] = bounds.split(',').map(Number);
+    return {items: localPhotos.filter(({latitude, longitude}) =>
+      latitude >= south && latitude <= north &&
+      (west <= east ? longitude >= west && longitude <= east : longitude >= west || longitude <= east)),
+    next_after_id: null};
+  }, [localPhotos, bounds]);
+  const page = localPage ?? (data?.request === request ? data.page : undefined);
   const photos = page?.items;
+  const previewUrls = useMemo(() => localPhotos ? (photos ?? []).flatMap(photo => photo.preview_url ? [photo.preview_url] : []) : [], [localPhotos, photos]);
+  const previews = useSequentialPreviews(previewUrls);
   const selection = selected?.scope === selectionScope ? photos?.find(photo => photo.id === selected.id) : undefined;
   const selectionHandler = useRef<(id: number) => void>(() => {});
   selectionHandler.current = id => {
@@ -87,14 +100,14 @@ export default function PhotoMapPanel({
   }, [selection, selected]);
 
   useEffect(() => {
-    if (!active || !view || !bounds || data?.request === request) return;
+    if (localPhotos || !active || !view || !bounds || data?.request === request) return;
     const controller = new AbortController();
     setError(undefined);
     loadPhotoMap(endpoint, filterQuery, bounds, after, controller.signal)
       .then(page => setData({request, page}))
       .catch(error => {if (!controller.signal.aborted) setError({request, message: error.message});});
     return () => controller.abort();
-  }, [active, view, bounds, endpoint, filterQuery, after, request, retry, data?.request]);
+  }, [active, view, bounds, endpoint, filterQuery, after, request, retry, data?.request, localPhotos]);
 
   useEffect(() => {
     let cancelled = false;
@@ -185,17 +198,28 @@ export default function PhotoMapPanel({
     if (active) view?.map.container?.fitToViewport();
   }, [active, view]);
 
+  const mapPhotos = localPhotos ?? photos;
   useLayoutEffect(() => {
     if (!view) return;
     view.points.removeAll();
-    if (photos?.length) view.points.add({type: 'FeatureCollection', features: photos.map(photo => {
+    if (mapPhotos?.length) view.points.add({type: 'FeatureCollection', features: mapPhotos.map(photo => {
       const point = feature(photo);
       if (previewPhotoHref) point.properties = previewMarkerProperties(photo,
         photo.preview_url ? mapPreviewUrl(endpoint, photo.id) : '', previewPhotoHref(photo.id), timezone);
       return point;
     })});
     cards.current?.scrollTo?.({top: 0});
-  }, [view, photos, endpoint, previewPhotoHref, timezone]);
+  }, [view, mapPhotos, endpoint, previewPhotoHref, timezone]);
+  function fitPhotos() {
+    if (!view || !localPhotos?.length) return;
+    if (localPhotos.every(photo => photo.latitude === localPhotos[0].latitude && photo.longitude === localPhotos[0].longitude)) {
+      view.map.setCenter?.([localPhotos[0].longitude, localPhotos[0].latitude], 17);
+    } else {
+      const bounds = view.points.getBounds();
+      if (bounds) view.map.setBounds(bounds, {checkZoomRange: true, zoomMargin: 40});
+    }
+  }
+  useLayoutEffect(fitPhotos, [view, localPhotos]);
 
   useLayoutEffect(() => {
     if (!view) return;
@@ -214,7 +238,7 @@ export default function PhotoMapPanel({
   const unavailable = mapError || (!apiKey ? 'Для карты укажите YANDEX_MAPS_API_KEY в настройках сервера.' : '');
   const status = message ? <p role="alert">{message} <button type="button" onClick={() => setRetry(value => value + 1)}>Повторить</button></p>
     : !page ? <p className="hint" role="status">Загружаем фотографии…</p>
-    : !photos?.length ? <p className="hint" role="status">В этой области нет фотографий за выбранный период.</p> : null;
+    : !photos?.length ? <p className="hint" role="status">В этой области нет фотографий.</p> : null;
   const paging = (offsets.length > 1 || page?.next_after_id != null) && <div className="photo-map-paging">
     {page?.next_after_id != null && <p className="hint">Здесь есть ещё снимки. Приблизьте карту или откройте следующую часть.</p>}
     <button type="button" disabled={offsets.length < 2} onClick={() => setCursor({scope, offsets: offsets.slice(0, -1)})}>Назад</button>
@@ -226,7 +250,7 @@ export default function PhotoMapPanel({
     <div className="photo-map-toolbar">
       <strong aria-live="polite">{page ? 'На карте: ' + page.items.length : 'Фотографии на карте'}</strong>
       <div className="photo-map-actions">
-        <button type="button" onClick={() => view?.map.setCenter?.(city, cityZoom)} disabled={!view}><LocateFixed size={16}/>К городу</button>
+        <button type="button" onClick={localPhotos ? fitPhotos : () => view?.map.setCenter?.(city, cityZoom)} disabled={!view}><LocateFixed size={16}/>{localPhotos ? 'Все точки' : 'К городу'}</button>
         {listAction}
       </div>
     </div>
@@ -238,7 +262,9 @@ export default function PhotoMapPanel({
         <h3>Фото в видимой области</h3>
         {status}
         <div className="photo-map-cards" ref={cards}>
-          {photos?.map(photo => <article key={photo.id} data-map-photo={photo.id} className={(batch?.selecting ? batch.ids.has(photo.id) : selection?.id === photo.id) ? 'is-selected' : undefined}
+          {photos?.map(photo => {
+            const preview = photo.preview_url && (localPhotos ? previews[photo.preview_url] : mapPreviewUrl(endpoint, photo.id));
+            return <article key={photo.id} data-map-photo={photo.id} className={(batch?.selecting ? batch.ids.has(photo.id) : selection?.id === photo.id) ? 'is-selected' : undefined}
             onContextMenu={batch ? event => {
               event.preventDefault();
               batch.setMenu({photo, x: event.clientX, y: event.clientY, row: event.currentTarget.querySelector('button')!});
@@ -254,15 +280,15 @@ export default function PhotoMapPanel({
               onClick={() => batch?.selecting ? batch.toggle(photo) : setSelected({scope: selectionScope, id: photo.id, fromMap: false})}>
               <span className="photo-map-card-image">
                 <Camera size={22} aria-hidden="true"/>
-                {photo.preview_url && <img src={mapPreviewUrl(endpoint, photo.id)} alt="" loading="lazy" decoding="async" onError={event => {event.currentTarget.hidden = true;}}/>}
+                {preview && <img src={preview} alt="" loading="lazy" decoding="async" onError={event => {event.currentTarget.hidden = true;}}/>}
               </span>
               {(batch?.selecting ? batch.ids.has(photo.id) : selection?.id === photo.id) && <span className="photo-map-selected-label"><Check size={14} aria-hidden="true"/> Выбрано</span>}
               <strong>Фото №{photo.id}</strong>
               <small>{photo.photo_date ? dateLabel(photo.photo_date) : new Date(photo.received_at).toLocaleDateString('ru-RU', {timeZone: timezone})}</small>
               <span>{photo.work_type_name || photo.district_name || photo.chat_name || 'Вид работы не указан'}</span>
             </button>
-            {!batch?.selecting && selection?.id === photo.id && <a href={photoHref(photo.id)} onClick={event => followPhoto(event, photo.id)}>Открыть фото</a>}
-          </article>)}
+            {!batch?.selecting && selection?.id === photo.id && <a href={photoHref(photo.id)} target={localPhotos ? "_blank" : undefined} rel={localPhotos ? "noreferrer" : undefined} onClick={event => followPhoto(event, photo.id)}>Открыть фото</a>}
+          </article>;})}
         </div>
         {paging}
       </aside>}

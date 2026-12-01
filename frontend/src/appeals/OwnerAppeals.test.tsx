@@ -494,3 +494,15 @@ it('returns from the shared photos page with the answer and checked photo still 
   expect(element.querySelector('dialog img[src="/preview/10"]')).not.toBeNull();
   expect(vi.mocked(api).mock.calls.some(([path, method]) => method === 'POST' && /close$|photo-comments$/.test(path))).toBe(false);
 });
+
+it('links the appeal map to a separate browser tab', async () => {
+  current.photos = [{...row.photos[0], ...{stamp_latitude: 61, stamp_longitude: 72}}];
+  await act(async () => {
+    root.render(<MemoryRouter initialEntries={['/appeals?appeal=42']}><OwnerAppeals organization/></MemoryRouter>);
+    await tick();
+  });
+  const link = [...element.querySelectorAll('a')].find(item => item.textContent?.includes('Посмотреть карту с фотографиями'));
+  expect(link?.getAttribute('href')).toBe('/appeal-photo-map?endpoint=%2Fappeals&appeal=42');
+  expect(link?.target).toBe('_blank');
+  expect(element.querySelector('.photo-map-panel')).toBeNull();
+});
