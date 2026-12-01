@@ -387,7 +387,7 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
             {(detail.parent || !!detail.children?.length) && <section className="panel"><h3>Связанные задачи</h3>{detail.parent && <button onClick={() => openTask(detail.parent!.id)}>Родительская задача {detail.parent.number}</button>}{detail.children?.map(child => <div className="appeal-task" key={child.id}><button onClick={() => openTask(child.id)}>{child.number} · {child.subject}</button><p>{appealStatuses[child.status]}{!readOnly && ' · ' + (child.operator_name || 'Без исполнителя')}{child.due_date ? ' · до ' + new Date(child.due_date + 'T00:00:00').toLocaleDateString('ru-RU') : ''}</p>{(child.result || child.operator_result) && <p className="owner-appeal-text"><LinkedText>{child.result || child.operator_result}</LinkedText></p>}</div>)}</section>}
             {processingSummary}
             {detail.photos.some(p => p.stamp_latitude != null && p.stamp_longitude != null) &&
-              <a className="button" target="_blank" rel="noopener noreferrer"
+              <a className="button primary appeal-photo-map-link" target="_blank" rel="noopener noreferrer"
                 href={workspaceUrl('/appeal-photo-map?' + new URLSearchParams({endpoint, appeal: String(detail.id)}))}>
                 Посмотреть карту с фотографиями
               </a>}

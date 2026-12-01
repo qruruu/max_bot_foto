@@ -287,7 +287,10 @@ export default function PhotoMapPanel({
               <small>{photo.photo_date ? dateLabel(photo.photo_date) : new Date(photo.received_at).toLocaleDateString('ru-RU', {timeZone: timezone})}</small>
               <span>{photo.work_type_name || photo.district_name || photo.chat_name || 'Вид работы не указан'}</span>
             </button>
-            {!batch?.selecting && selection?.id === photo.id && <a href={photoHref(photo.id)} target={localPhotos ? "_blank" : undefined} rel={localPhotos ? "noreferrer" : undefined} onClick={event => followPhoto(event, photo.id)}>Открыть фото</a>}
+            {!batch?.selecting && selection?.id === photo.id &&
+              (localPhotos && openPhoto
+                ? <button className="text-button photo-map-open-photo" type="button" onClick={() => openPhoto(photo.id)}>Открыть фото</button>
+                : <a href={photoHref(photo.id)} onClick={event => followPhoto(event, photo.id)}>Открыть фото</a>)}
           </article>;})}
         </div>
         {paging}

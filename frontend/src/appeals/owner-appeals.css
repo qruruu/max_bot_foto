@@ -568,3 +568,13 @@
   .appeal-header-actions .appeal-header-label { display: none; }
   .appeal-header-actions .appeal-header-short { display: inline; }
 }
+
+.owner-appeals a.button.appeal-photo-map-link {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+.owner-appeals a.button.appeal-photo-map-link:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}

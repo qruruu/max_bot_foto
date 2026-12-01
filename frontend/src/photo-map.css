@@ -19,7 +19,7 @@
 .photo-map-card-button small, .photo-map-card-button > span:last-child { color: var(--muted); font-size: .8rem; }
 .photo-map-card-image { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 7px; color: var(--muted); background: var(--surface-soft); }
 .photo-map-card-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.photo-map-cards article a { display: inline-block; margin: 4px; font-size: .83rem; }
+.photo-map-cards article a, .photo-map-open-photo { display: inline-block; margin: 4px; font-size: .83rem; }
 .photo-map-paging { align-items: center; }
 .photo-map-paging p { flex-basis: 100%; }
 .photo-map-entry { min-height: 100dvh; }

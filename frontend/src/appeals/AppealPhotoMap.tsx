@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import PhotoMapPanel from '../PhotoMapPanel';
+import PhotoViewer from '../PhotoViewer';
 
 type Appeal = {
   number: string;
@@ -22,6 +23,7 @@ export default function AppealPhotoMap() {
   const endpoint = params.get('endpoint') || '';
   const id = params.get('appeal') || '';
   const valid = allowedEndpoint.test(endpoint) && /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
+  const [activePhoto, setActivePhoto] = useState<number>();
   const [detail, setDetail] = useState<Appeal>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -46,9 +48,13 @@ export default function AppealPhotoMap() {
   if (!valid || error) return <p role="alert">{error || 'Некорректная ссылка на карту фотографий.'}</p>;
   if (!detail || !photos) return <p role="status">Открываем карту фотографий…</p>;
   if (!photos.length) return <p role="status">На фотографиях обращения пока нет распознанных координат.</p>;
+  const index = photos.findIndex(photo => photo.id === activePhoto);
   return <main className="photo-map-entry">
     <PhotoMapPanel endpoint={endpoint} filterQuery="" revision={0} listAction={null}
       apiKey={detail.yandex_maps_api_key} timezone="Asia/Yekaterinburg" localPhotos={photos}
-      photoHref={photoId => photos.find(photo => photo.id === photoId)!.original_url}/>
+      openPhoto={setActivePhoto} photoHref={photoId => photos.find(photo => photo.id === photoId)!.original_url}/>
+    {index >= 0 && <PhotoViewer
+      photos={photos.map(photo => ({url: photo.original_url, label: 'Фото №' + photo.id}))}
+      index={index} change={next => setActivePhoto(photos[next].id)} close={() => setActivePhoto(undefined)}/>}
   </main>;
 }
