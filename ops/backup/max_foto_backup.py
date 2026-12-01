@@ -195,6 +195,7 @@ class Backup:
         state = json.loads(self.resume_file.read_text())
         if state['project'] != self.config['compose_project']:
             raise BackupError('Resume state belongs to a different project')
+        upstreams, workers, proxies = [], [], []
         for cid in state['containers']:
             if not re.fullmatch('[a-f0-9]{64}', cid):
                 raise BackupError('Invalid container ID in resume state')
@@ -205,6 +206,18 @@ class Backup:
             info = json.loads(result.stdout)[0]
             if info['Config']['Labels'].get('com.docker.compose.project') != state['project']:
                 raise BackupError('Refusing to start an unrelated container')
+            service = info['Config']['Labels'].get('com.docker.compose.service')
+            if service in ('api', 'appeals-api'):
+                upstreams.append(cid)
+            elif service in ('web', 'appeals-web'):
+                proxies.append(cid)
+            else:
+                workers.append(cid)
+        for cid in upstreams + workers:
+            command(['docker', 'start', cid], timeout=180)
+        if proxies and upstreams:
+            self.wait_healthy(upstreams)
+        for cid in proxies:
             command(['docker', 'start', cid], timeout=180)
         self.resume_file.unlink()
 

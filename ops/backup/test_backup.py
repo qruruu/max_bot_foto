@@ -105,6 +105,29 @@ class BackupSafetyTests(unittest.TestCase):
             self.app.backup()
         self.assertEqual(operations, ['snapshots', 'backup'])
 
+    def test_resume_waits_for_upstreams_before_starting_saved_proxies(self):
+        services = dict(zip(('a'*64, 'b'*64, 'c'*64, 'd'*64),
+                            ('web', 'appeals-web', 'api', 'appeals-api')))
+        module.atomic_json(self.app.resume_file, {'project': 'max-photos', 'containers': list(services)})
+        started = []
+
+        def docker(args, **kwargs):
+            cid = args[-1]
+            if args[1] == 'inspect':
+                return self.result([self.container(cid, services[cid], False)])
+            self.assertEqual(args[1], 'start')
+            started.append(services[cid])
+            return self.result()
+
+        def wait(ids):
+            self.assertEqual([services[cid] for cid in ids], ['api', 'appeals-api'])
+            self.assertEqual(started, ['api', 'appeals-api'])
+            started.append('healthy')
+
+        with patch.object(module, 'command', docker), patch.object(self.app, 'wait_healthy', wait):
+            self.app.resume()
+        self.assertEqual(started, ['api', 'appeals-api', 'healthy', 'web', 'appeals-web'])
+
     def test_resume_refuses_unrelated_project(self):
         module.atomic_json(self.app.resume_file, {'project': 'other-project',
                                                   'containers': [self.writer_id]})
