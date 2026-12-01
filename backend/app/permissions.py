@@ -4,6 +4,7 @@ from enum import StrEnum
 
 
 class Permission(StrEnum):
+    APPEALS_VIEW_ALL = "appeals_view_all"
     REPORTS_VIEW = "reports_view"
     PHOTOS_VIEW = "photos_view"
     PHOTOS_SORT = "photos_sort"
@@ -27,6 +28,7 @@ class Permission(StrEnum):
 
 
 PERMISSIONS = {
+    Permission.APPEALS_VIEW_ALL: ("Все обращения организации", "Обращения", ()),
     Permission.DAILY_REPORTS_VIEW: ("Просмотр ежедневных отчётов по контрактам", "Отчётность по контрактам", ()),
     Permission.DAILY_REPORTS_EDIT: (
         "Составление и утверждение ежедневных отчётов", "Отчётность по контрактам", (Permission.DAILY_REPORTS_VIEW,),

@@ -45,6 +45,7 @@ from app.models import (
     Organization,
     PlatformOwner,
 )
+from app.permissions import Permission, has_permission
 from app.organization_context import current_organization, workspace_url
 from app.organization_registry import control_session
 from app.schemas import StrictModel
@@ -93,10 +94,10 @@ def require_appeal_access(user: CurrentUser):
 AppealReader = Annotated[object, Depends(require_appeal_access)]
 
 
-def appeal_conditions(user=None):
+def appeal_conditions(user=None, *, assigned_only=False):
     organization = current_organization()
     conditions = [CitizenAppeal.organization_id == organization.id] if organization else []
-    if user and user.role == "OPERATOR":
+    if user and user.role == "OPERATOR" and (assigned_only or not organization or not has_permission(user, Permission.APPEALS_VIEW_ALL)):
         from app.models import AppealTask
         latest = select(func.max(AppealTask.id)).where(AppealTask.appeal_id == CitizenAppeal.id).correlate(CitizenAppeal).scalar_subquery()
         from sqlalchemy.orm import aliased
@@ -108,10 +109,10 @@ def appeal_conditions(user=None):
 
 
 def find_appeal(db, id, *, lock=False, user=None):
-    query = select(CitizenAppeal).where(CitizenAppeal.id == id, *appeal_conditions(user))
+    query = select(CitizenAppeal).where(CitizenAppeal.id == id, *appeal_conditions(user, assigned_only=lock))
     if lock:
         # All writes to a child serialize against parent deadline/closure changes.
-        parent_id = db.scalar(select(CitizenAppeal.parent_id).where(CitizenAppeal.id == id, *appeal_conditions(user)))
+        parent_id = db.scalar(select(CitizenAppeal.parent_id).where(CitizenAppeal.id == id, *appeal_conditions(user, assigned_only=lock)))
         if parent_id:
             db.get(CitizenAppeal, parent_id, with_for_update=True)
     appeal = db.scalar(query.with_for_update() if lock else query)
@@ -281,7 +282,7 @@ def appeal_statistics(user: AppealReader, start: date, end: date, category: str 
 @organization_router.get("/notifications")
 def appeal_notifications(user: AppealReader):
     with control_session() as db:
-        conditions = appeal_conditions(user)
+        conditions = appeal_conditions(user, assigned_only=True)
         conditions.append(~archived_condition(user))
         statuses = ("ASSIGNED", "IN_PROGRESS") if user.role == "OPERATOR" else ("NEW", "COMPLETED", "REJECTED", "CANCELLED")
         count = db.scalar(select(func.count()).select_from(CitizenAppeal).where(
@@ -298,11 +299,15 @@ def appeal_detail(appeal_id: int, user: AppealReader, tenant: Db):
     with workspace_control_session(tenant) as db:
         from app.appeal_workflow import can_archive_appeal, cancelled_by_inspector, workflow_detail
         appeal = find_appeal(db, appeal_id, user=user)
+        workflow = workflow_detail(db, appeal, private_url, private=True,
+                                   operator_id=user.id if user.role == "OPERATOR" else None)
+        may_act = user.role != "OPERATOR" or db.scalar(
+            select(CitizenAppeal.id).where(CitizenAppeal.id == appeal.id, *appeal_conditions(user, assigned_only=True))
+        ) is not None
         return {**private_appeal_dict(appeal, user), "personal_archived": is_archived(db, appeal, user), "unanswered_comments": unanswered_comments(db, [appeal.id], user).get(appeal.id, 0),
-                **workflow_detail(db, appeal, private_url, private=True,
-                    operator_id=user.id if user.role == "OPERATOR" else None),
-                "can_manage": user.role == "ADMIN_OPERATOR", "can_execute": user.role == "OPERATOR",
-                "can_archive": can_archive_appeal(db, appeal),
+                **workflow,
+                "can_manage": user.role == "ADMIN_OPERATOR", "can_execute": user.role == "OPERATOR" and may_act,
+                "can_archive": may_act and can_archive_appeal(db, appeal),
                 "cancelled_by_inspector": user.role == "ADMIN_OPERATOR" and cancelled_by_inspector(db, appeal),
                 "photos": [photo_dict(photo) for photo in db.scalars(select(AppealPhoto).options(load_only(
             AppealPhoto.id, AppealPhoto.appeal_id, AppealPhoto.captured_at, AppealPhoto.latitude,
@@ -325,7 +330,7 @@ def organization_share_appeals(body: AppealShareInput, user: AppealReader, tenan
     with workspace_control_session(tenant) as db:
         if body.recipient not in {item["key"] for item in workspace_task_targets(user, tenant, db)}:
             raise HTTPException(404, "Получатель недоступен")
-        appeals = load_tasks(db, body, appeal_conditions(user))
+        appeals = load_tasks(db, body, appeal_conditions(user, assigned_only=True))
         if body.recipient.isdecimal():
             return save_task_messages(tenant, body, appeals, user.id, int(body.recipient), workspace=True)
         if body.recipient.startswith("i:"):
