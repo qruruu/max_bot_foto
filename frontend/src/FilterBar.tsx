@@ -49,7 +49,6 @@ export default function FilterBar({filters, change, fixedStatus = false, hideWor
         aria-label="Скачать Excel" title="Скачать Excel"><ArrowDownToLine size={16}/><span>Скачать Excel</span></a>}
     </PhotoPeriod>
     <div className="filters" aria-busy={!counts && !error}>
-      {!!meta.contracts?.length && <label>Контракт<select value={filters.contract_id||''} onChange={e=>change({contract_id:e.target.value})}><option value="">Все контракты</option>{meta.contracts.map(c=><option key={c.id} value={c.id}>{c.number}</option>)}</select></label>}
       <label>Микрорайон<select aria-label="Микрорайон" value={filters.district_id || ''} onChange={e => change({district_id: e.target.value})}>
         <option value="">{label('Все микрорайоны', 'district_id')}</option>
         <option value="0">{label('Не определён', 'district_id', '0')}</option>
@@ -86,6 +85,7 @@ export default function FilterBar({filters, change, fixedStatus = false, hideWor
       {hasPermission(user, 'days_review') && <label>Проверка дня<select aria-label="Проверка дня" value={filters.day_review || ''} onChange={e => change({day_review: e.target.value})}>
         <option value="">Все фотографии режима</option><option value="confirmed">Только проверенные</option><option value="pending">Ещё не подтверждены</option>
       </select></label>}
+      {!!meta.contracts?.length && <label>Контракт<select value={filters.contract_id||''} onChange={e=>change({contract_id:e.target.value})}><option value="">Все контракты</option>{meta.contracts.map(c=><option key={c.id} value={c.id}>{c.number}</option>)}</select></label>}
     </div>
 
     {error && <p className="hint filter-counts-error" role="status">Не удалось обновить количество фото. <button type="button" className="text-button" onClick={() => setRetry(value => value + 1)}>Повторить</button></p>}
