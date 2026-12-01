@@ -41,6 +41,7 @@ from app.appeal_task_sharing import (
 from app.auth import AdminUser, Db, digest, hasher
 from app.chat_messages import lock_chat_identity, remove_conversations
 from app.config import base_settings
+from app.contract_territories import contract_condition, contract_options
 from app.day_verification import confirmed_condition
 from app.db import database_engine
 from app.domain import audit, now
@@ -398,6 +399,7 @@ def tenant_reader(control, user, organization_id):
 
 
 class InspectionFilters(StrictModel):
+    contract_id: str | None = Field(default=None, max_length=60)
     date_from: date | None = None
     date_to: date | None = None
     district_id: int | None = Field(default=None, ge=0)
@@ -424,6 +426,8 @@ def visible_photos(filters):
         stmt = stmt.where(Photo.photo_date <= filters.date_to)
     if filters.photo_id:
         stmt = stmt.where(Photo.id == filters.photo_id)
+    if filters.contract_id:
+        stmt = stmt.where(contract_condition(filters.contract_id))
     if filters.district_id is not None:
         stmt = stmt.where(Photo.district_id == filters.district_id if filters.district_id else Photo.district_id.is_(None))
     if filters.work_type:
@@ -451,7 +455,7 @@ def restricted_photo(photo, districts, catalog, org_id):
 def metadata(organization_id: UUID, db: Db, user: InspectorUser):
     with tenant_reader(db, user, organization_id) as tenant:
         from app.work_types import catalog_rows
-        return {"districts": [{"id": d.id, "name": d.name, "active": d.active} for d in tenant.scalars(select(District).order_by(District.name))],
+        return {"contracts": contract_options(tenant), "districts": [{"id": d.id, "name": d.name, "active": d.active} for d in tenant.scalars(select(District).order_by(District.name))],
                 "work_types": [{"code": w.code, "name": w.name, "description": w.description} for w in catalog_rows(tenant)],
                 "yandex_maps_api_key": base_settings().yandex_maps_api_key,
                 "timezone": base_settings().app_timezone, "today": now().astimezone(ZoneInfo(base_settings().app_timezone)).date()}

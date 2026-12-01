@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { useApp } from '../App';
+import Contracts from './Contracts';
 import DailyReports from './DailyReports';
 import type { Config, Report, Setup } from './types';
 
@@ -22,7 +23,7 @@ function report():Report {
   return {id:1,day:'2026-10-27',fact_day:'2026-10-26',cohort:'test',version:1,approved:false,changed:false,approved_at:null,letter_numbers:{},config:config(),document:{fact:[{...line}],plan:[{...line}],fact_season:'',plan_season:'',fact_events:[],plan_events:[],note:''},issues:['Укажите объём'],evidence:{total:12,confirmed:10,unconfirmed:2,unmatched:0,rows:{'bins:a':{total:12,needs_review:1,confirmed:10}}},new_photos:0,changed_photos:0};
 }
 async function mount(entry='/daily-reports') {
-  await act(async()=>{root.render(<MemoryRouter initialEntries={[entry]}><DailyReports/></MemoryRouter>);await tick();});
+  await act(async()=>{root.render(<MemoryRouter key={entry} initialEntries={[entry]}>{entry==='/contracts'?<Contracts/>:<DailyReports/>}</MemoryRouter>);await tick();});
 }
 async function select(label:string,value:string) {
   const node=element.querySelector<HTMLSelectElement>('select[aria-label="'+label+'"]')!;
@@ -58,9 +59,12 @@ it('shows saved company settings without a demo or historical norms',async()=>{
 it('selects districts and adds work from the existing company catalog',async()=>{
   const context=vi.mocked(useApp).getMockImplementation()!();
   vi.mocked(useApp).mockReturnValue({...context,meta:{...context.meta,districts:[{id:12,name:'12 мкр',active:true}],work_types:[{code:'SNOW_MANUAL',name:'ПОДХОДЫ'}]} as never});
-  await mount('/daily-reports?tab=settings');
+  await mount('/contracts');
   const box=element.querySelector<HTMLInputElement>('input[aria-label="ЭА.2026.00058: 12 мкр"]')!;
   await act(async()=>{box.click();await tick();});
+  await click('Сохранить контракты');
+  await mount('/daily-reports?tab=settings');
+  expect(element.contains(box)).toBe(false);
   await select('Вид работы из справочника','SNOW_MANUAL');
   await click('Добавить работу');
   await click('Сохранить настройку');

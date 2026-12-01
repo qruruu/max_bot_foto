@@ -16,13 +16,17 @@ from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser, check_permission, is_platform_owner
 from app.config import base_settings
-from app.models import NewsArticle, NewsAsset, NewsLegacyAsset, NewsPublishedAsset, NewsRead
+from app.inspection_auth import InspectorUser
+from app.models import Inspector, NewsArticle, NewsAsset, NewsLegacyAsset, NewsPublishedAsset, NewsRead
 from app.news_legacy import CONTENT_DIR, Post
 from app.organization_context import current_organization, workspace_url
 from app.organization_registry import control_session
 from app.permissions import Permission
 
 router = APIRouter(prefix="/api/news", tags=["news"])
+
+
+inspection_router = APIRouter(prefix="/api/inspection/news", tags=["inspection-news"])
 
 
 @lru_cache(maxsize=1)
@@ -42,6 +46,8 @@ NewsDb = Annotated[Session, Depends(get_news_db, scope="function")]
 
 
 def news_reader_key(user):
+    if isinstance(user, Inspector):
+        return f"inspector:{user.id}"
     if is_platform_owner(user):
         return f"owner:{getattr(user, '_platform_user_id', None) or user.id}"
     organization = current_organization()
@@ -60,9 +66,14 @@ def asset_url(asset_id):
     return workspace_url(f"/api/news/assets/{asset_id}")
 
 
-def render_snapshot(snapshot, published_at=None, slug=None, *, editor=False, db=None):
+def render_snapshot(snapshot, published_at=None, slug=None, *, editor=False, db=None, reader=None):
     result = deepcopy(snapshot)
-    url = (lambda aid: f"/api/platform/news/assets/{aid}") if editor else asset_url
+    def url(aid):
+        if editor:
+            return f"/api/platform/news/assets/{aid}"
+        if isinstance(reader, Inspector):
+            return f"/api/inspection/news/assets/{aid}"
+        return asset_url(aid)
 
     def walk(value):
         if value["type"] == "image":
@@ -124,6 +135,15 @@ def compatibility_sections(document):
 @router.get("")
 def news_list(user: CurrentUser, db: NewsDb):
     check_permission(user, Permission.NEWS_VIEW)
+    return published_news_list(user, db)
+
+
+@inspection_router.get("")
+def inspector_news_list(user: InspectorUser, db: NewsDb):
+    return published_news_list(user, db)
+
+
+def published_news_list(user, db):
     read = set(db.scalars(select(NewsRead.article_id).where(NewsRead.reader_key == news_reader_key(user))))
     result = []
     for post in db.scalars(
@@ -131,7 +151,7 @@ def news_list(user: CurrentUser, db: NewsDb):
         .where(NewsArticle.published.is_not(None), NewsArticle.deleted_at.is_(None))
         .order_by(NewsArticle.published_at.desc(), NewsArticle.slug.desc())
     ):
-        snapshot = render_snapshot(post.published, post.published_at, post.slug)
+        snapshot = render_snapshot(post.published, post.published_at, post.slug, reader=user)
         snapshot.pop("document")
         snapshot["unread"] = post.id not in read
         result.append(snapshot)
@@ -141,12 +161,30 @@ def news_list(user: CurrentUser, db: NewsDb):
 @router.get("/unread")
 def news_unread(user: CurrentUser, db: NewsDb):
     check_permission(user, Permission.NEWS_VIEW)
+    return published_news_unread(user, db)
+
+
+@inspection_router.get("/unread")
+def inspector_news_unread(user: InspectorUser, db: NewsDb):
+    return published_news_unread(user, db)
+
+
+def published_news_unread(user, db):
     return {"unread": unread_news_count(db, user)}
 
 
 @router.get("/assets/{asset_id}")
 def news_asset(asset_id: UUID, user: CurrentUser, db: NewsDb):
     check_permission(user, Permission.NEWS_VIEW)
+    return published_news_asset(asset_id, user, db)
+
+
+@inspection_router.get("/assets/{asset_id}")
+def inspector_news_asset(asset_id: UUID, user: InspectorUser, db: NewsDb):
+    return published_news_asset(asset_id, user, db)
+
+
+def published_news_asset(asset_id, user, db):
     referenced = db.scalar(
         select(NewsPublishedAsset.asset_id)
         .join(NewsArticle)
@@ -166,6 +204,15 @@ def news_asset(asset_id: UUID, user: CurrentUser, db: NewsDb):
 @router.get("/{slug}")
 def news_post(slug: str, user: CurrentUser, db: NewsDb):
     check_permission(user, Permission.NEWS_VIEW)
+    return published_news_post(slug, user, db)
+
+
+@inspection_router.get("/{slug}")
+def inspector_news_post(slug: str, user: InspectorUser, db: NewsDb):
+    return published_news_post(slug, user, db)
+
+
+def published_news_post(slug, user, db):
     post = db.scalar(
         select(NewsArticle).where(
             NewsArticle.slug == slug, NewsArticle.published.is_not(None), NewsArticle.deleted_at.is_(None)
@@ -173,7 +220,7 @@ def news_post(slug: str, user: CurrentUser, db: NewsDb):
     )
     if not post:
         raise HTTPException(404, "Новость не найдена")
-    result = render_snapshot(post.published, post.published_at, post.slug, db=db)
+    result = render_snapshot(post.published, post.published_at, post.slug, db=db, reader=user)
     result["unread"] = db.get(NewsRead, (news_reader_key(user), post.id)) is None
     result["sections"] = compatibility_sections(result["document"])
     return result
@@ -182,6 +229,15 @@ def news_post(slug: str, user: CurrentUser, db: NewsDb):
 @router.post("/{slug}/read")
 def read_news_post(slug: str, user: CurrentUser, db: NewsDb):
     check_permission(user, Permission.NEWS_VIEW)
+    return published_read_news_post(slug, user, db)
+
+
+@inspection_router.post("/{slug}/read")
+def inspector_read_news_post(slug: str, user: InspectorUser, db: NewsDb):
+    return published_read_news_post(slug, user, db)
+
+
+def published_read_news_post(slug, user, db):
     post = db.scalar(select(NewsArticle).where(
         NewsArticle.slug == slug, NewsArticle.published.is_not(None), NewsArticle.deleted_at.is_(None),
     ))
@@ -196,6 +252,15 @@ def read_news_post(slug: str, user: CurrentUser, db: NewsDb):
 @router.get("/{slug}/screenshots/{filename}")
 def news_screenshot(slug: str, filename: str, user: CurrentUser, db: NewsDb):
     check_permission(user, Permission.NEWS_VIEW)
+    return published_news_screenshot(slug, filename, user, db)
+
+
+@inspection_router.get("/{slug}/screenshots/{filename}")
+def inspector_news_screenshot(slug: str, filename: str, user: InspectorUser, db: NewsDb):
+    return published_news_screenshot(slug, filename, user, db)
+
+
+def published_news_screenshot(slug, filename, user, db):
     aid = db.scalar(
         select(NewsLegacyAsset.asset_id)
         .join(NewsArticle)

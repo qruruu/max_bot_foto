@@ -59,6 +59,7 @@ from app.chat_messages import lock_chat_identity, remove_conversations
 from app.chat_senders import photo_sender_name
 from app.chat_senders import router as chat_senders_router
 from app.config import base_settings, settings
+from app.contract_territories import contract_options
 from app.daily_reports import router as daily_reports_router
 from app.day_reviews import router as day_reviews_router
 from app.disk_accounts import router as disk_accounts_router
@@ -88,6 +89,7 @@ from app.models import (
     Photo,
     User,
 )
+from app.news import inspection_router as inspection_news_router
 from app.news import router as news_router
 from app.news_editor import router as news_editor_router
 from app.operator_chats import router as operator_chats_router
@@ -168,6 +170,7 @@ app.include_router(operator_chats_router)
 app.include_router(chat_senders_router)
 app.include_router(work_types_router)
 app.include_router(news_router)
+app.include_router(inspection_news_router)
 app.include_router(news_editor_router)
 app.include_router(disk_folders_router)
 app.include_router(day_reviews_router)
@@ -257,6 +260,7 @@ def meta(db: Db, user: CurrentUser):
         "yandex_maps_api_key": settings().yandex_maps_api_key
         if has_permission(user, Permission.DISTRICTS_VIEW) or has_permission(user, Permission.PHOTOS_VIEW)
         else "",
+        "contracts": contract_options(db) if user.role == "ADMIN_OPERATOR" else [],
         "permission_catalog": permission_catalog(),
         "today": now().astimezone(ZoneInfo(settings().app_timezone)).date(),
         "intake_cohort": active_cohort(db),

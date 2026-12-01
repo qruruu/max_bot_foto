@@ -260,3 +260,25 @@ def test_new_posts_are_sorted_first_without_changing_existing_slugs(tmp_path,mon
         assert [post.slug for post in load_posts()] == ['later',template['slug'],'earlier']
     finally:
         load_posts.cache_clear()
+
+
+def test_inspector_reads_published_news_and_tracks_read_separately(news_api):
+    from app.inspection_auth import current_inspector
+    from app.models import Inspector
+
+    client, _ = news_api
+    client.cookies.clear()
+    url = '/api/inspection/news'
+    assert client.get(url).status_code == 404
+    app.dependency_overrides[current_inspector] = lambda: Inspector(id=3)
+    try:
+        feed = client.get(url).json()
+        item = next(item for item in feed if item['unread'])
+        article = url + '/' + item['slug']
+        assert client.get(article).json()['document']
+        assert client.post(article + '/read').status_code == 200
+        assert client.get(article).json()['unread'] is False
+        actor(client, 3)
+        assert client.get('/api/news/' + item['slug']).json()['unread'] is True
+    finally:
+        app.dependency_overrides.pop(current_inspector)

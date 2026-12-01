@@ -8,8 +8,11 @@ import ArticleView from './news/ArticleView';
 import { useNewsNotifications } from './NewsNotificationsProvider';
 import './news.css';
 
-export default function News({owner = false}: {owner?: boolean}) {
-  const {slug} = useParams();
+export default function News({owner = false, inspection = false, article}: {owner?: boolean;inspection?:boolean;article?:string}) {
+  const params = useParams();
+  const slug = inspection ? article : params.slug;
+  const endpoint = inspection ? '/inspection/news' : '/news';
+  const listUrl = inspection ? '/inspection?tab=news' : '/news';
   const {unread, markRead} = useNewsNotifications();
   const listRevision = slug ? 0 : unread;
   const [posts, setPosts] = useState<NewsSummary[]>([]), [post, setPost] = useState<NewsPost | null>(null);
@@ -19,14 +22,14 @@ export default function News({owner = false}: {owner?: boolean}) {
   }, [slug, retry]);
   useEffect(() => {
     const controller = new AbortController();
-    const request = slug ? api<NewsPost>('/news/'+encodeURIComponent(slug),'GET',undefined,controller.signal).then(value => {if (!controller.signal.aborted) setPost(value);})
-      : api<NewsSummary[]>('/news','GET',undefined,controller.signal).then(value => {if (!controller.signal.aborted) setPosts(value);});
+    const request = slug ? api<NewsPost>(endpoint+'/'+encodeURIComponent(slug),'GET',undefined,controller.signal).then(value => {if (!controller.signal.aborted) setPost(value);})
+      : api<NewsSummary[]>(endpoint,'GET',undefined,controller.signal).then(value => {if (!controller.signal.aborted) setPosts(value);});
     request.catch(e => {
       if (controller.signal.aborted) return;
       if (e instanceof ApiError && e.status===404) setNotFound(true); else setError(e.message);
     }).finally(() => {if (!controller.signal.aborted) setLoading(false);});
     return () => controller.abort();
-  }, [slug, retry, listRevision]);
+  }, [slug, retry, listRevision, endpoint]);
   useEffect(() => {
     if (!post || post.unread === false) return;
     let completed = false, pending = false;
@@ -48,11 +51,11 @@ export default function News({owner = false}: {owner?: boolean}) {
   if (loading) return <p className="loading">Открываем новости…</p>;
   if (error) return <div className="news-page"><div className="error" role="alert">{error}</div><button type="button" onClick={() => setRetry(value => value+1)}>Повторить</button></div>;
   return <div className="news-page">
-    {slug && <Link className="back-link" to="/news"><ArrowLeft size={16}/>Все новости</Link>}
+    {slug && <Link className="back-link" to={listUrl}><ArrowLeft size={16}/>Все новости</Link>}
     {notFound ? <section className="panel news-not-found"><Newspaper size={32}/><h1>Новость не найдена</h1><p>Откройте список публикаций и выберите нужную статью.</p></section> : post ? <ArticleView post={post}/> : <>
       <header className="page-header"><div><span className="eyebrow">ОБНОВЛЕНИЯ МЕТКИ</span><h1>Новости</h1><p>Новые возможности и понятные инструкции — со скриншотами и примерами.</p></div>{owner ? <a className="button" href="/?section=news"><PenLine size={17}/>Редактор новостей</a> : <span className="news-page-icon"><Newspaper size={25}/></span>}</header>
       <div className="news-layout"><section className="news-feed" aria-label="Публикации об обновлениях">
-        {posts.map(item => <Link className="panel news-card" to={'/news/'+item.slug} key={item.slug}>
+        {posts.map(item => <Link className="panel news-card" to={inspection ? listUrl+'&article='+encodeURIComponent(item.slug) : '/news/'+item.slug} key={item.slug}>
           {item.cover_src && <img className="news-card-cover" src={item.cover_src} alt="" loading="lazy"/>}
           <div className="news-meta"><span className="news-category">{item.category}</span>{item.unread && <span className="news-unread-label">Новое</span>}<time dateTime={item.publishedAt}>{newsDate(item.publishedAt)}</time></div>
           <h2>{item.title}</h2><p>{item.summary}</p><span className="news-read">Читать новость<ArrowRight size={16}/></span></Link>)}

@@ -55,11 +55,12 @@ import Login, { SignInRedirect } from './Login';
 import { AppealNotice, useAppealNotifications } from './appeals/notifications';
 const PhotoRoutes = lazy(() => import('./photo-routes/PhotoRoutes'));
 const OwnerAppeals = lazy(() => import('./appeals/OwnerAppeals'));
+const Contracts = lazy(() => import('./daily-reports/Contracts'));
 const DailyReports = lazy(() => import('./daily-reports/DailyReports'));
 
 const dailyLinks = ['/', '/appeals', '/messages', '/photos', '/review', '/days', '/daily-reports'];
 const workspaceMenuOrder = [...dailyLinks, ...defaultSidebarOrder.filter(path => !dailyLinks.includes(path))];
-const managementLinks = new Set(['/chats', '/work-types', '/users', '/audit', '/jobs', '/exchange', '/api-keys', '/learning']);
+const managementLinks = new Set(['/contracts','/chats', '/work-types', '/users', '/audit', '/jobs', '/exchange', '/api-keys', '/learning']);
 
 const Context = createContext<{ user: User; meta: Meta; refresh: () => Promise<void>; notify: (text: string) => void; updateUser: (user: User) => void }>(null!);
 export const AppContextProvider = Context.Provider;
@@ -111,6 +112,7 @@ export default function App() {
     {to:'/photo-routes', label:'Маршруты по фото', Icon:Map, allowed:hasPermission(user,'photos_view')},
     {to:'/review', label:'Требуют проверки', Icon:ClipboardCheck, allowed:hasPermission(user,'photos_edit')},
     {to:'/days', label:'Проверка дней', Icon:CheckCheck, allowed:hasPermission(user,'days_review')},
+    {to:'/contracts',label:'Контракты',Icon:ClipboardCheck,allowed:hasPermission(user,'daily_reports_configure')},
     {to:'/daily-reports', label:'Ежедневные отчёты', Icon:ClipboardCheck, allowed:hasPermission(user,'daily_reports_view')},
     {to:'/spam', label:'Спам', Icon:ArchiveX, allowed:hasPermission(user,'spam_view')},
     {to:'/districts', label:'Микрорайоны', Icon:Map, allowed:hasPermission(user,'districts_view')},
@@ -161,6 +163,7 @@ export default function App() {
           <Route path="/photo-routes" element={protectedPage('photos_view',<Suspense fallback={<p>Открываем маршруты…</p>}><PhotoRoutes/></Suspense>)}/>
           <Route path="/review" element={protectedPage('photos_edit',<PhotoList review/>)}/>
           <Route path="/days" element={protectedPage('days_review',<DayReviews/>)}/>
+          <Route path="/contracts" element={protectedPage('daily_reports_configure',<Suspense fallback={<p>Загрузка контрактов…</p>}><Contracts/></Suspense>)}/>
           <Route path="/daily-reports" element={protectedPage('daily_reports_view',<Suspense fallback={<p className="loading">Открываем отчётность…</p>}><DailyReports/></Suspense>)}/>
           <Route path="/spam" element={protectedPage('spam_view',<PhotoList spam/>)}/>
           <Route path="/photos/:id" element={protectedPage('photos_view',<PhotoDetail/>)}/>

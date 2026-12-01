@@ -7,21 +7,21 @@ import type { NewsUnread } from './newsNotifications';
 type NewsNotifications = {unread: number; markRead: (slug: string) => Promise<void>};
 const Context = createContext<NewsNotifications | null>(null);
 
-export function NewsNotificationsProvider({enabled, children}: {enabled: boolean; children: ReactNode}) {
+export function NewsNotificationsProvider({enabled, children, endpoint='/news'}: {enabled: boolean;endpoint?:string; children: ReactNode}) {
   const [unread, setUnread] = useState(0);
   const watcher = useRef<ReturnType<typeof watchNewsUnread> | null>(null);
   useEffect(() => {
     setUnread(0);
     if (!enabled) return;
-    const current = watchNewsUnread(signal => api<NewsUnread>('/news/unread', 'GET', undefined, signal), setUnread);
+    const current = watchNewsUnread(signal => api<NewsUnread>(endpoint+'/unread', 'GET', undefined, signal), setUnread);
     watcher.current = current;
     return () => {current.stop(); if (watcher.current === current) watcher.current = null;};
-  }, [enabled]);
+  }, [enabled,endpoint]);
   const markRead = useCallback(async (slug: string) => {
     if (!enabled) return;
-    await api('/news/' + encodeURIComponent(slug) + '/read', 'POST');
+    await api(endpoint+'/' + encodeURIComponent(slug) + '/read', 'POST');
     await watcher.current?.refresh();
-  }, [enabled]);
+  }, [enabled,endpoint]);
   return <Context.Provider value={{unread: enabled ? unread : 0, markRead}}>{children}</Context.Provider>;
 }
 

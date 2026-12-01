@@ -1,0 +1,49 @@
+import { useEffect, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { api } from '../api';
+import { ErrorBox, useApp } from '../App';
+import type { Config, Setup } from './types';
+import './daily-reports.css';
+
+export default function Contracts() {
+  const {meta,refresh,notify}=useApp();
+  const [setup,setSetup]=useState<Setup|null>(null);
+  const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[error,setError]=useState('');
+  useEffect(()=>{
+    const request=new AbortController();
+    api<Setup>('/daily-reports/settings','GET',undefined,request.signal).then(setSetup).catch(e=>{if(!request.signal.aborted)setError(e.message);});
+    return ()=>request.abort();
+  },[]);
+  async function save(){
+    setBusy(true);setError('');
+    try {
+      setSetup(await api<Setup>('/daily-reports/settings','PUT',setup));
+      setDirty(false);await refresh();notify('Контракты сохранены');
+    } catch(e){setError((e as Error).message);} finally{setBusy(false);}
+  }
+  if(!setup)return error?<ErrorBox error={error}/>:<p>Загрузка контрактов…</p>;
+  const {config}=setup;
+  function change(config:Config){setSetup(current=>current && {...current,config});setDirty(true);}
+  const districts=meta.districts.filter(d=>d.active||config.areas.some(a=>a.district_ids.includes(d.id)));
+  function districtSelection(areaId:string,ids:number[]) {
+    const name=ids.map(id=>meta.districts.find(d=>d.id===id)?.name).filter(Boolean).join(', ')||'Микрорайоны не выбраны';
+    change({...config,areas:config.areas.map(a=>a.id===areaId?{...a,district_ids:ids,name}:a)});
+  }
+  const removeArea=(id:string)=>change({...config,areas:config.areas.filter(a=>a.id!==id),works:config.works.map(w=>({...w,assignments:w.assignments.filter(a=>a.area_id!==id)}))});
+  return <div className="daily-reports"><header className="page-header"><h1>Контракты</h1></header><ErrorBox error={error}/><fieldset className="daily-setup" disabled={busy}>
+    <section className="panel"><div className="section-title"><h2>Контракты и микрорайоны</h2><button type="button" onClick={()=>change({...config,contracts:[...config.contracts,{id:crypto.randomUUID(),number:'Новый контракт',prefix:'',next_number:1}]})}><Plus size={16}/>Добавить контракт</button></div>
+      {config.contracts.map(contract=><div className="daily-contract-setup" key={contract.id}>
+        <div className="daily-form-grid"><label>Номер контракта<input value={contract.number} onChange={e=>change({...config,contracts:config.contracts.map(c=>c.id===contract.id?{...c,number:e.target.value}:c)})}/></label>
+          <label>Начало номера письма<input value={contract.prefix} placeholder="МК-58-" onChange={e=>change({...config,contracts:config.contracts.map(c=>c.id===contract.id?{...c,prefix:e.target.value}:c)})}/></label>
+          <label>Следующий порядковый номер<input type="number" min="1" value={contract.next_number} onChange={e=>change({...config,contracts:config.contracts.map(c=>c.id===contract.id?{...c,next_number:Number(e.target.value)}:c)})}/></label>
+        </div>
+        {config.areas.filter(a=>a.contract_id===contract.id).map(area=><div className="daily-area" key={area.id}><strong>Микрорайоны контракта · выбрано {area.district_ids.length}</strong><p className="hint">Из раздела «Микрорайоны» этой организации. Этот выбор используется в письме и для подбора фотографий.</p>
+          <div className="daily-checkbox-grid">{districts.map(d=><label className="checkbox" key={d.id}><input aria-label={contract.number+': '+d.name} type="checkbox" checked={area.district_ids.includes(d.id)} onChange={e=>districtSelection(area.id,e.target.checked?[...area.district_ids,d.id]:area.district_ids.filter(id=>id!==d.id))}/>{d.name}{!d.active?' (неактивен)':''}</label>)}</div>
+          {!districts.length&&<p className="daily-warning">В организации пока нет микрорайонов. Добавьте их в разделе «Микрорайоны».</p>}
+          <p className="hint">В письме: {area.district_ids.length?area.name:'выберите микрорайоны выше'}</p>
+          <button className="text-button" type="button" onClick={()=>removeArea(area.id)}><Trash2 size={14}/>Удалить группу микрорайонов</button></div>)}
+        <div className="daily-inline"><button type="button" onClick={()=>change({...config,areas:[...config.areas,{id:crypto.randomUUID(),contract_id:contract.id,name:'Микрорайоны не выбраны',district_ids:[]}]})}><Plus size={14}/>Выбрать микрорайоны</button>
+          <button className="text-button" type="button" onClick={()=>{if(config.areas.some(a=>a.contract_id===contract.id)){window.alert('Сначала удалите группы микрорайонов этого контракта.');return;}change({...config,contracts:config.contracts.filter(c=>c.id!==contract.id)});}}><Trash2 size={14}/>Удалить контракт</button></div>
+      </div>)}<p className="hint">Несколько микрорайонов можно объединить одной строкой отчёта или разделить на группы с собственными объёмами. Названия берутся из справочника. Письма нумеруются при утверждении.</p></section>
+    <button className="primary" disabled={!dirty} onClick={()=>void save()}>Сохранить контракты</button></fieldset></div>;
+}

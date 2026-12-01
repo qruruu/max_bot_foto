@@ -1,6 +1,7 @@
 from io import BytesIO
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.catalog import NON_WORK_STATUSES, Status, work_type_label
 from app.chat_access import chat_condition
 from app.config import settings
+from app.contract_territories import contract_condition
 from app.day_verification import confirmed_condition, last_confirmation_value
 from app.models import District, Photo, User
 from app.organization_context import workspace_url
@@ -48,6 +50,10 @@ def filtered(filters: PhotoFilters, user=None):
         stmt = stmt.where(date_field <= filters.date_to)
     if filters.chat_id is not None:
         stmt = stmt.where(Photo.max_chat_id == filters.chat_id)
+    if filters.contract_id:
+        if not user or user.role != "ADMIN_OPERATOR":
+            raise HTTPException(403, "Фильтр по контрактам доступен администратору организации")
+        stmt = stmt.where(contract_condition(filters.contract_id))
     if filters.district_id is not None:
         stmt = stmt.where(
             Photo.district_id == filters.district_id if filters.district_id else Photo.district_id.is_(None)

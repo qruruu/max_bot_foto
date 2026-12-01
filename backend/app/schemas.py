@@ -24,7 +24,7 @@ class PasswordInput(StrictModel):
 
 SIDEBAR_ROUTES = (
     "/", "/news", "/photos", "/photo-map", "/photo-routes", "/review", "/days", "/spam", "/districts", "/appeals", "/messages",
-    "/chats", "/work-types", "/users", "/audit", "/jobs", "/exchange", "/learning", "/daily-reports", "/api-keys", "/inspectors",
+    "/chats", "/work-types", "/users", "/audit", "/jobs", "/exchange", "/learning", "/daily-reports", "/contracts", "/api-keys", "/inspectors",
 )
 
 
@@ -141,6 +141,7 @@ class PhotoEdit(StrictModel):
 
 
 class PhotoFilters(BaseModel):
+    contract_id: str | None = Field(default=None, max_length=60)
     is_defect: bool | None = None
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=30, ge=1, le=100)

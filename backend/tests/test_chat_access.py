@@ -62,7 +62,8 @@ class AccessSession(Session):
 def access_api(monkeypatch):
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     metadata = MetaData()
-    for model in (User, Chat, Photo, Audit, Job, Inbox, LoginSession, DiskFolderSettings, DayClosure, DayClosureChat, DayPhotoReview, ExchangeState):
+    from app.models import DailyReportingSettings
+    for model in (DailyReportingSettings, User, Chat, Photo, Audit, Job, Inbox, LoginSession, DiskFolderSettings, DayClosure, DayClosureChat, DayPhotoReview, ExchangeState):
         Table(model.__tablename__, metadata, *(
             Column(c.name, JSON(none_as_null=True) if isinstance(c.type, JSONB) else c.type,
                    primary_key=c.primary_key)

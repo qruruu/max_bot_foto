@@ -49,6 +49,7 @@ export default function FilterBar({filters, change, fixedStatus = false, hideWor
         aria-label="Скачать Excel" title="Скачать Excel"><ArrowDownToLine size={16}/><span>Скачать Excel</span></a>}
     </PhotoPeriod>
     <div className="filters" aria-busy={!counts && !error}>
+      {!!meta.contracts?.length && <label>Контракт<select value={filters.contract_id||''} onChange={e=>change({contract_id:e.target.value})}><option value="">Все контракты</option>{meta.contracts.map(c=><option key={c.id} value={c.id}>{c.number}</option>)}</select></label>}
       <label>Микрорайон<select aria-label="Микрорайон" value={filters.district_id || ''} onChange={e => change({district_id: e.target.value})}>
         <option value="">{label('Все микрорайоны', 'district_id')}</option>
         <option value="0">{label('Не определён', 'district_id', '0')}</option>

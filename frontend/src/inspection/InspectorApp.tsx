@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePresenceHeartbeat } from '../UserPresence';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Building2, Camera, ChevronRight, Layers, LogOut, Map, MapPin, MessageSquare, QrCode, RefreshCw, Users } from 'lucide-react';
+import { Building2, Newspaper, Camera, ChevronRight, Layers, LogOut, Map, MapPin, MessageSquare, QrCode, RefreshCw, Users } from 'lucide-react';
 import { api } from '../api';
 import Login, { signInDestination } from '../Login';
 import type { Meta, User } from '../types';
@@ -27,17 +27,19 @@ import { capturePhotoListPosition, photoListAnchor, photoListPage, restorePhotoL
 import type { PhotoListPosition } from '../photoNavigation';
 import InspectionPhotoMap from './Maps';
 import InspectionFilters, { inspectionFilterKeys } from './FilterBar';
+import News from '../News';
+import {NewsNotificationsProvider} from '../NewsNotificationsProvider';
 import Avatar from '../Avatar';
 import { invitationToken, QRScanner } from './QR';
 import type { InspectionMeta, Inspector, Organization, PhotoPage } from './types';
 import './inspection.css';
 
-const tabs=[{id:'photos',label:'Фотографии',Icon:Camera},
+const tabs=[{id:'news',label:'Новости',Icon:Newspaper},{id:'photos',label:'Фотографии',Icon:Camera},
   {id:'photo-map',label:'Карта фотографий',Icon:MapPin},{id:'districts',label:'Микрорайоны',Icon:Map},
   {id:'appeals',label:'Обращения',Icon:MessageSquare},
   {id:'messages',label:'Чаты',Icon:MessageSquare}];
-const menuOrder=['/inspectors','/photos','/photo-map','/districts','/appeals','/messages','/users'];
-const menuKeys:Record<string,string>={photos:'/photos','photo-map':'/photo-map',districts:'/districts',appeals:'/appeals',messages:'/messages',accounts:'/users'};
+const menuOrder=['/news','/inspectors','/photos','/photo-map','/districts','/appeals','/messages','/users'];
+const menuKeys:Record<string,string>={news:'/news',photos:'/photos','photo-map':'/photo-map',districts:'/districts',appeals:'/appeals',messages:'/messages',accounts:'/users'};
 const emptyMeta:InspectionMeta={districts:[],work_types:[],today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Yekaterinburg',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),timezone:'Asia/Yekaterinburg',yandex_maps_api_key:''};
 
 export default function InspectorApp() {
@@ -148,17 +150,17 @@ export default function InspectorApp() {
   }
   if(loading)return <div className="full-loading">Открываем кабинет проверяющего…</div>;
   if(!user)return <Login unified onLogin={signedIn} initialError={error}/>;
-  const independent=['messages','accounts','settings','shared-appeal'].includes(tab);
+  const independent=['news','messages','accounts','settings','shared-appeal'].includes(tab);
   const choosingOrganization = !org && !independent;
   const title=tab==='accounts'?'Аккаунты':!org&&!independent?'Организации':tabs.find(t=>t.id===tab)?.label || 'Фотографии';
   function sectionLink(section:string,extra:Record<string,string>={}) {
-    const next=new URLSearchParams(params);next.set('tab',section);next.delete('page');next.delete('photo');next.delete('anchor_id');next.delete('section');next.delete('appeal');
+    const next=new URLSearchParams(params);next.set('tab',section);next.delete('page');next.delete('photo');next.delete('anchor_id');next.delete('section');next.delete('article');next.delete('appeal');
     if(browsingPhotos&&(section==='photos'||section==='photo-map'))for(const [key,value] of filters)next.set(key,value);
     for(const [key,value] of Object.entries(extra))value?next.set(key,value):next.delete(key);
     return '/inspection?'+next;
   }
   const links=[{to:'/inspectors',label:'Организации',Icon:Building2,href:'/inspection',active:!org&&!independent},
-    ...tabs.filter(t=>org||t.id==='messages').map(t=>({to:menuKeys[t.id],label:t.label,Icon:t.Icon,href:sectionLink(t.id),active:tab===t.id,badge:t.id==='messages'?<OperatorChatBadge/>:t.id==='appeals' && appeals.count ? <span className="count-pill appeal-count">{appeals.count}</span>:undefined})),
+    ...tabs.filter(t=>org||t.id==='messages'||t.id==='news').map(t=>({to:menuKeys[t.id],label:t.label,Icon:t.Icon,href:sectionLink(t.id),active:tab===t.id,badge:t.id==='messages'?<OperatorChatBadge/>:t.id==='appeals' && appeals.count ? <span className="count-pill appeal-count">{appeals.count}</span>:undefined})),
     ...(user.can_create_accounts?[{to:'/users',label:'Аккаунты',Icon:Users,href:sectionLink('accounts'),active:tab==='accounts'}]:[])];
   const appMeta:Meta={...meta,permission_catalog:[],statuses:['ACCEPTED'],chats:[],operators:[],organization:orgInfo||null};
   const notificationOrg=org||organizations[0]?.id;
@@ -189,13 +191,13 @@ export default function InspectorApp() {
         {notice&&<div className="organization-notice" role="status">{notice}<button className="text-button" aria-label="Закрыть уведомление" onClick={()=>setNotice('')}>×</button></div>}
         {tab !== 'appeals' && appeals.notice > 0 && <div className="organization-notice" role="status">Новых обращений: {appeals.notice}. <Link to={sectionLink('appeals', {org: appeals.organizationId || appealOrganization})} onClick={appeals.dismiss}>Открыть обращения</Link><button onClick={appeals.dismiss} aria-label="Закрыть уведомление об обращениях">×</button></div>}
         <div hidden={viewingPhoto}>
-        {tab!=='settings'&&tab!=='shared-appeal'&&(!org||!['districts','appeals'].includes(tab))&&<header className="page-header"><div><h1>{title}</h1>
+        {tab!=='news'&&tab!=='settings'&&tab!=='shared-appeal'&&(!org||!['districts','appeals'].includes(tab))&&<header className="page-header"><div><h1>{title}</h1>
           {choosingOrganization && <p>Выберите организацию или подключите новую по QR.</p>}</div>
           <div className="inspection-actions"><button type="button" aria-label="Обновить" title="Обновить" disabled={busy||dataLoading} onClick={()=>{setRevision(v=>v+1);void loadOrganizations().catch(e=>setError(e.message));}}><RefreshCw size={17}/></button>
             {choosingOrganization && <button type="button" className="primary" disabled={busy} onClick={()=>setScanner(v=>!v)}><QrCode size={18}/>Добавить по QR</button>}</div></header>}
         {error&&<p className="error" role="alert">{error}</p>}
         {scanner&&<QRScanner onScan={token=>void redeem(token)} onClose={()=>setScanner(false)}/>}
-        {tab==='settings'?<Settings authBase="/inspection" selectedSection={params.get('section')||'profile'} sectionLink={section=>sectionLink('settings',{section})}/>:
+        {tab==='news'?<NewsNotificationsProvider enabled endpoint="/inspection/news"><News inspection article={params.get('article')||undefined}/></NewsNotificationsProvider>:tab==='settings'?<Settings authBase="/inspection" selectedSection={params.get('section')||'profile'} sectionLink={section=>sectionLink('settings',{section})}/>:
         tab==='messages'?<InspectionChats active={!viewingPhoto} revision={revision} timezone={meta.timezone} openPhotoLink={url=>{openedHere.current=true;rememberPhotoPosition();navigate(url);}}/>:
         tab==='shared-appeal'?<OwnerAppeals endpoint="/inspection/shared-appeals" readOnly sharedOnly refreshKey={revision}/>:
 

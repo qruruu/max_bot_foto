@@ -8,11 +8,6 @@ type Props={config:Config;meta:Meta;disabled:boolean;change:(config:Config)=>voi
 export default function ReportingSetup({config,meta,disabled,change}:Props) {
   const [workCode,setWorkCode]=useState('');
   const [imageError,setImageError]=useState('');
-  const districts=meta.districts.filter(d=>d.active||config.areas.some(a=>a.district_ids.includes(d.id)));
-  function districtSelection(areaId:string,ids:number[]) {
-    const name=ids.map(id=>meta.districts.find(d=>d.id===id)?.name).filter(Boolean).join(', ')||'Микрорайоны не выбраны';
-    change({...config,areas:config.areas.map(a=>a.id===areaId?{...a,district_ids:ids,name}:a)});
-  }
   function addWork() {
     const type=meta.work_types.find(t=>t.code===workCode);
     if(type)change({...config,works:[...config.works,{...newWork(),name:type.name,photo_codes:[type.code],assignments:config.areas.map(a=>assignment(a.id))}]});
@@ -30,7 +25,6 @@ export default function ReportingSetup({config,meta,disabled,change}:Props) {
   }
   function work(index:number, update:Partial<Work>) {change({...config,works:config.works.map((w,i)=>i===index?{...w,...update}:w)});}
   const profileFields:[keyof Omit<Profile,'recipient'|'letterhead_image'|'signature_image'>,string][]=[['company_name','Полное название организации'],['short_name','Короткое название для письма'],['city','Город'],['address','Адрес'],['inn','ИНН'],['ogrn','ОГРНИП / ОГРН'],['phone','Телефон'],['email','Электронная почта'],['photo_url','Ссылка на фотоотчёт'],['subject','Предмет отчёта']];
-  const removeArea=(id:string)=>change({...config,areas:config.areas.filter(a=>a.id!==id),works:config.works.map(w=>({...w,assignments:w.assignments.filter(a=>a.area_id!==id)}))});
   return <fieldset className="daily-setup" disabled={disabled}>
     <section className="panel"><div className="section-title"><h2>1. Реквизиты и письмо</h2><span>Заполняются один раз</span></div>
       <div className="daily-form-grid">{profileFields.map(([key,label])=><label key={key}>{label}<input value={config.profile[key]} onChange={e=>profile(key,e.target.value)}/></label>)}
@@ -44,21 +38,8 @@ export default function ReportingSetup({config,meta,disabled,change}:Props) {
         {imageError&&<p role="alert">{imageError}</p>}
         <p className="hint">PNG или JPG до 1 МБ. Для каждой организации используются её собственные изображения. При изменении реквизитов обновите и изображение бланка.</p>
       </details></section>
-    <section className="panel"><div className="section-title"><h2>2. Контракты и микрорайоны</h2><button type="button" onClick={()=>change({...config,contracts:[...config.contracts,{id:crypto.randomUUID(),number:'Новый контракт',prefix:'',next_number:1}]})}><Plus size={16}/>Добавить контракт</button></div>
-      {config.contracts.map(contract=><div className="daily-contract-setup" key={contract.id}>
-        <div className="daily-form-grid"><label>Номер контракта<input value={contract.number} onChange={e=>change({...config,contracts:config.contracts.map(c=>c.id===contract.id?{...c,number:e.target.value}:c)})}/></label>
-          <label>Начало номера письма<input value={contract.prefix} placeholder="МК-58-" onChange={e=>change({...config,contracts:config.contracts.map(c=>c.id===contract.id?{...c,prefix:e.target.value}:c)})}/></label>
-          <label>Следующий порядковый номер<input type="number" min="1" value={contract.next_number} onChange={e=>change({...config,contracts:config.contracts.map(c=>c.id===contract.id?{...c,next_number:Number(e.target.value)}:c)})}/></label>
-        </div>
-        {config.areas.filter(a=>a.contract_id===contract.id).map(area=><div className="daily-area" key={area.id}><strong>Микрорайоны контракта · выбрано {area.district_ids.length}</strong><p className="hint">Из раздела «Микрорайоны» этой организации. Этот выбор используется в письме и для подбора фотографий.</p>
-          <div className="daily-checkbox-grid">{districts.map(d=><label className="checkbox" key={d.id}><input aria-label={contract.number+': '+d.name} type="checkbox" checked={area.district_ids.includes(d.id)} onChange={e=>districtSelection(area.id,e.target.checked?[...area.district_ids,d.id]:area.district_ids.filter(id=>id!==d.id))}/>{d.name}{!d.active?' (неактивен)':''}</label>)}</div>
-          {!districts.length&&<p className="daily-warning">В организации пока нет микрорайонов. Добавьте их в разделе «Микрорайоны».</p>}
-          <p className="hint">В письме: {area.district_ids.length?area.name:'выберите микрорайоны выше'}</p>
-          <button className="text-button" type="button" onClick={()=>removeArea(area.id)}><Trash2 size={14}/>Удалить группу микрорайонов</button></div>)}
-        <div className="daily-inline"><button type="button" onClick={()=>change({...config,areas:[...config.areas,{id:crypto.randomUUID(),contract_id:contract.id,name:'Микрорайоны не выбраны',district_ids:[]}]})}><Plus size={14}/>Выбрать микрорайоны</button>
-          <button className="text-button" type="button" onClick={()=>{if(config.areas.some(a=>a.contract_id===contract.id)){window.alert('Сначала удалите группы микрорайонов этого контракта.');return;}change({...config,contracts:config.contracts.filter(c=>c.id!==contract.id)});}}><Trash2 size={14}/>Удалить контракт</button></div>
-      </div>)}<p className="hint">Несколько микрорайонов можно объединить одной строкой отчёта или разделить на группы с собственными объёмами. Названия берутся из справочника. Письма нумеруются при утверждении.</p></section>
-    <section className="panel"><div className="section-title"><h2>3. Работы и календарь</h2><div className="daily-inline"><select aria-label="Вид работы из справочника" value={workCode} onChange={e=>setWorkCode(e.target.value)}><option value="">Выберите вид работы</option>{meta.work_types.map(t=><option key={t.code} value={t.code}>{t.name}</option>)}</select><button disabled={!workCode} type="button" onClick={addWork}><Plus size={16}/>Добавить работу</button></div></div>
+    <p>Территории для писем и подбора фотографий берутся из раздела «Управление → Контракты».</p>
+    <section className="panel"><div className="section-title"><h2>2. Работы и календарь</h2><div className="daily-inline"><select aria-label="Вид работы из справочника" value={workCode} onChange={e=>setWorkCode(e.target.value)}><option value="">Выберите вид работы</option>{meta.work_types.map(t=><option key={t.code} value={t.code}>{t.name}</option>)}</select><button disabled={!workCode} type="button" onClick={addWork}><Plus size={16}/>Добавить работу</button></div></div>
       <p className="hint">Виды работ уже есть в сервисе. Здесь для них задаются только условия контракта и формулировка в письме.</p>
       <div className="daily-form-grid"><label>Летний сезон: начало, ежегодно<input type="date" value={config.summer_start?meta.today.slice(0,4)+'-'+config.summer_start:''} onChange={e=>change({...config,summer_start:e.target.value.slice(5)})}/></label>
         <label>Летний сезон: окончание, ежегодно<input type="date" value={config.summer_end?meta.today.slice(0,4)+'-'+config.summer_end:''} onChange={e=>change({...config,summer_end:e.target.value.slice(5)})}/></label></div>
