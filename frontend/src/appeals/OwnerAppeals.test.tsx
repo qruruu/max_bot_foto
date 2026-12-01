@@ -19,6 +19,7 @@ const row = {id: 42, number: 'ОБ-000042', status: 'NEW', version: 1, photo_cou
 let current: typeof row & {archived_at?: string};
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () {this.setAttribute('open', '');};
+  HTMLDialogElement.prototype.close = function () {this.removeAttribute('open');};
   messages = 2; current = {...row}; vi.clearAllMocks();
   vi.mocked(api).mockImplementation(async (path, method, body) => {
     if (method === 'PATCH') {
@@ -147,7 +148,8 @@ it('downloads only the marked response photos from the shared task context menu'
       await act(async () => {expect(leftClick(index)).toBe(false);});
     }
     expect(markedPhotos()).toEqual([]);
-    await act(async () => {expect(leftClick(1)).toBe(true);});
+    await act(async () => {expect(leftClick(1)).toBe(false);});
+    await act(async () => {element.querySelector<HTMLButtonElement>('[aria-label="Закрыть просмотр"]')!.click();});
     expect(markedPhotos()).toEqual([]);
     await act(async () => {openMenu(0);});
     await act(async () => {choose('Выбрать');});
@@ -160,6 +162,26 @@ it('downloads only the marked response photos from the shared task context menu'
     createUrl.mockRestore();
     revokeUrl.mockRestore();
   }
+});
+
+it('opens and pages through final response photos over the appeal', async () => {
+  Object.assign(current, {status: 'RESOLVED', is_final: true, public_response: 'Готово',
+    response_photos: ['first', 'second'].map(id => ({id, url: '/' + id, preview_url: '/preview/' + id}))});
+  await act(async () => {
+    root.render(<MemoryRouter initialEntries={['/appeals?appeal=42']}><OwnerAppeals organization/></MemoryRouter>);
+    await tick();
+  });
+  const first = element.querySelector<HTMLAnchorElement>('#appeal-panel-request .appeal-response-photo')!;
+  const click = new MouseEvent('click', {bubbles: true, cancelable: true});
+  await act(async () => {first.dispatchEvent(click);});
+  expect(click.defaultPrevented).toBe(true);
+  const viewer = element.querySelector<HTMLDialogElement>('dialog.chat-photo-viewer')!;
+  expect(viewer.open).toBe(true);
+  expect(viewer.querySelector('img')?.getAttribute('src')).toBe('/first');
+  await act(async () => {viewer.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}));});
+  expect(viewer.querySelector('img')?.getAttribute('src')).toBe('/second');
+  await act(async () => {viewer.querySelector<HTMLButtonElement>('[aria-label="Закрыть просмотр"]')!.click();});
+  expect(element.querySelector('dialog.chat-photo-viewer')).toBeNull();
 });
 
 it('keeps the photo selection within an appeal and clears it on exit', async () => {

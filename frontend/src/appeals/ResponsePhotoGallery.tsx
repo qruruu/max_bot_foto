@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import PhotoContextMenu from '../PhotoContextMenu';
+import PhotoViewer from '../PhotoViewer';
 import { apiUrl } from '../workspace';
 import type { ResultPhoto } from './AppealActions';
 import '../operator-chats.css';
@@ -10,6 +11,7 @@ type Menu = {id: string; x: number; y: number; row: HTMLAnchorElement};
 export default function ResponsePhotoGallery({photos = [], path, selected, setSelected}: {
   photos?: ResultPhoto[]; path: string; selected: string[]; setSelected: (ids: string[]) => void;
 }) {
+  const [activePhoto, setActivePhoto] = useState<string>();
   const [menu, setMenu] = useState<Menu | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -53,6 +55,7 @@ export default function ResponsePhotoGallery({photos = [], path, selected, setSe
   }
 
   if (!photos.length) return null;
+  const activeIndex = photos.findIndex(photo => photo.id === activePhoto);
   return <>
     <div className="appeal-evidence">{photos.map((photo, index) => {
       const marked = picked.includes(photo.id);
@@ -60,10 +63,11 @@ export default function ResponsePhotoGallery({photos = [], path, selected, setSe
         href={photo.url} target="_blank" rel="noreferrer" aria-haspopup="menu"
         aria-label={`Фотография ответа ${index + 1}${marked ? ', выбрана' : ''}`}
         onClick={event => {
-          if (!selecting) return;
+          if (!selecting && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
           event.preventDefault();
           close();
-          setSelected(marked ? picked.filter(id => id !== photo.id) : [...picked, photo.id]);
+          if (selecting) setSelected(marked ? picked.filter(id => id !== photo.id) : [...picked, photo.id]);
+          else setActivePhoto(photo.id);
         }}
         onContextMenu={event => {
           event.preventDefault();
@@ -79,6 +83,9 @@ export default function ResponsePhotoGallery({photos = [], path, selected, setSe
         {marked && <span className="appeal-response-photo-check" aria-hidden="true"><Check size={14}/></span>}
       </a>;
     })}</div>
+    {activeIndex >= 0 && <PhotoViewer
+      photos={photos.map((photo, index) => ({url: photo.url, label: `Фотография ответа ${index + 1}`}))}
+      index={activeIndex} change={index => setActivePhoto(photos[index].id)} close={() => setActivePhoto(undefined)}/>}
     {error && <p className="error" role="alert">{error}</p>}
     {menu && photos.some(photo => photo.id === menu.id) && <PhotoContextMenu target={menu} count={ids.length}
       canSelect={!selecting} selecting={selecting} downloading={downloading} close={close}
