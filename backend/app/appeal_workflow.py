@@ -33,7 +33,12 @@ from app.appeal_events import (
 )
 from app.appeal_files import MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, prepare_document
 from app.appeal_images import MAX_PHOTO_BYTES, MAX_PHOTOS, prepare_upload
-from app.appeal_photo_download import ResponsePhotoIds, response_photo_download
+from app.appeal_photo_download import (
+    ResponsePhotoIds,
+    attachment_bytes,
+    published_chat_ids,
+    response_photo_download,
+)
 from app.appeal_search import appeal_search
 from app.appeal_statuses import CloseStatus, has_decision, is_final
 from app.appeals import (
@@ -58,6 +63,7 @@ from app.models import (
     AppealAttachment,
     AppealCaptureSession,
     AppealEvent,
+    AppealFile,
     AppealPhoto,
     AppealTask,
     CitizenAppeal,
@@ -141,8 +147,8 @@ class ResultInput(StrictModel):
 class CloseInput(StrictModel):
     status: CloseStatus = "RESOLVED"
     comment: str = Field(min_length=1, max_length=4000)
-    operator_photo_ids: list[UUID] = Field(default_factory=list, max_length=MAX_PHOTOS)
-    chat_photo_ids: list[UUID] = Field(default_factory=list, max_length=MAX_PHOTOS)
+    operator_photo_ids: list[UUID] = Field(default_factory=list)
+    chat_photo_ids: list[UUID] = Field(default_factory=list)
     photo_ids: list[Annotated[int, Field(gt=0, lt=2**31)]] = Field(default_factory=list, max_length=MAX_PHOTOS)
     expected_version: int = Field(ge=1)
 
@@ -196,7 +202,6 @@ def workflow_detail(db, appeal, url, *, private, operator_id=None, show_assignme
                              for photo in attachments if photo.task_id == task.id]
         return result
     from app.appeal_files import file_dict
-    from app.models import AppealFile
     parent = db.get(CitizenAppeal, appeal.parent_id) if appeal.parent_id else None
     children = list(db.scalars(select(CitizenAppeal).where(CitizenAppeal.parent_id == appeal.id).order_by(CitizenAppeal.id))) if operator_id is None and not shared else []
     def relation(row):
@@ -205,6 +210,8 @@ def workflow_detail(db, appeal, url, *, private, operator_id=None, show_assignme
                 "status": row.status, "is_final": is_final(row), "inspector_due_date": row.inspector_due_date,
                 "operator_name": current.operator_name if current else "", "due_date": current.due_date if current else None,
                 "result": row.public_response if has_decision(row) else "", "operator_result": current.result_comment if current else ""}
+    response_ids = [photo.id for photo in attachments if photo.published]
+    response_ids.extend(db.scalars(published_chat_ids(appeal.id).order_by(AppealFile.event_id, AppealFile.id)))
     return {"files": [file_dict(file, url, size_bytes=size) for file, size in db.execute(
             select(AppealFile, func.octet_length(AppealFile.content)).options(load_only(
                 AppealFile.id, AppealFile.appeal_id, AppealFile.name, AppealFile.media_type)).where(
@@ -215,9 +222,11 @@ def workflow_detail(db, appeal, url, *, private, operator_id=None, show_assignme
             "inspector_due_date": parent.inspector_due_date if parent else appeal.inspector_due_date,
             "task": task_dict(tasks[0]) if tasks and not children else None,
             "task_history": [task_dict(task) for task in tasks if operator_id is None or task.operator_id == operator_id] if private else [],
-            "response_photos": [{"id": photo.id, "url": url(f"/{appeal.id}/attachments/{photo.id}"),
-                                  "preview_url": url(f"/{appeal.id}/attachments/{photo.id}?variant=preview")}
-                                 for photo in attachments if photo.published]}
+            "response_photos": [response_photo(id, url(f"/{appeal.id}/attachments/{id}")) for id in response_ids]}
+
+
+def response_photo(id, url):
+    return {"id": id, "url": url, "preview_url": url + "?variant=preview"}
 
 
 @organization_router.get("/workflow/settings")
@@ -357,10 +366,13 @@ def save_gallery(token, body, photos):
 
 
 async def multipart(request, schema, *, require_photos=True, documents=None):
-    async with request.form(max_files=MAX_PHOTOS + (MAX_DOCUMENTS if documents is not None else 0), max_fields=1, max_part_size=32 * 1024) as form:
+    metadata_bytes = 1024 * 1024 if schema is CloseInput else 32 * 1024
+    async with request.form(max_files=MAX_PHOTOS + (MAX_DOCUMENTS if documents is not None else 0), max_fields=1, max_part_size=metadata_bytes) as form:
         metadata, files = form.get("metadata"), form.getlist("photos")
         if not isinstance(metadata, str) or set(form) - ({"metadata", "photos", "documents"} if documents is not None else {"metadata", "photos"}) or (require_photos and not files):
             raise HTTPException(422, "Заполните форму и приложите фотографии")
+        if len(metadata.encode("utf-8")) > metadata_bytes:
+            raise HTTPException(413, "Слишком большой объём данных формы")
         try:
             body = schema.model_validate_json(metadata)
         except ValidationError as exc:
@@ -422,11 +434,10 @@ def wall_dict(db, appeal):
                                                 .order_by(AppealPhoto.position))]
     result["response"] = None
     if has_decision(appeal):
+        ids = select(AppealAttachment.id).where(AppealAttachment.appeal_id == appeal.id, AppealAttachment.published)
+        response_ids = db.scalars(ids.union_all(published_chat_ids(appeal.id)).order_by("id"))
         result["response"] = {"comment": appeal.public_response, "at": appeal.resolved_at,
-            "photos": [{"id": photo.id, "url": f"/api/public/appeals/wall/{appeal.id}/results/{photo.id}",
-                        "preview_url": f"/api/public/appeals/wall/{appeal.id}/results/{photo.id}?variant=preview"}
-                       for photo in db.scalars(select(AppealAttachment).where(
-                           AppealAttachment.appeal_id == appeal.id, AppealAttachment.published))]}
+            "photos": [response_photo(id, f"/api/public/appeals/wall/{appeal.id}/results/{id}") for id in response_ids]}
     return result
 
 
@@ -480,10 +491,9 @@ def wall_result(appeal_id: int, photo_id: UUID, variant: Literal["content", "pre
     with control_session() as db:
         public_available(db)
         appeal = public_appeal(db, appeal_id)
-        photo = db.get(AppealAttachment, str(photo_id))
-        if not has_decision(appeal) or not photo or photo.appeal_id != appeal_id or not photo.published:
+        if not has_decision(appeal):
             raise HTTPException(404)
-        return image_response(getattr(photo, variant))
+        return image_response(attachment_bytes(db, appeal_id, photo_id, variant))
 
 
 @owner_router.get("/{appeal_id}/operators")
@@ -742,8 +752,6 @@ async def report_result(appeal_id: int, request: Request, user: AppealReader):
 
 
 def close_chat_photos(appeal_id):
-    from app.models import AppealFile
-
     return select(AppealFile).join(AppealEvent, AppealEvent.id == AppealFile.event_id).where(
         AppealFile.appeal_id == appeal_id, AppealEvent.appeal_id == appeal_id,
         AppealEvent.kind == "COMMENT", AppealEvent.visibility.in_(("STAFF", "TASK", "INSPECTOR")),
@@ -756,7 +764,6 @@ def close_chat_photos(appeal_id):
 def list_close_chat_photos(appeal_id: int, user: AppealReader, page: int = Query(default=1, ge=1)):
     from app.appeal_files import file_dict
     from app.appeals import private_url
-    from app.models import AppealFile
 
     manager(user)
     with control_session() as db:
@@ -767,17 +774,12 @@ def list_close_chat_photos(appeal_id: int, user: AppealReader, page: int = Query
         return {"items": [file_dict(file, private_url) for file in rows[:20]], "has_more": len(rows) > 20}
 
 
-def close_photo_copies(db, appeal, body, user):
+def general_photo_copies(appeal, body, user):
     from app.db import engine
     from app.media import media_path
-    from app.models import AppealFile
     from app.operator_chats import visible_photos
 
-    chat_ids = set(map(str, body.chat_photo_ids))
-    files = list(db.scalars(close_chat_photos(appeal.id).where(AppealFile.id.in_(chat_ids)))) if chat_ids else []
-    if len(files) != len(chat_ids):
-        raise HTTPException(404, "Одна из фотографий переписки недоступна")
-    copies = [prepare_upload(file.content, min_side=1) for file in files]
+    copies = []
     photo_ids = list(dict.fromkeys(body.photo_ids))
     if not photo_ids:
         return copies
@@ -811,13 +813,23 @@ def save_close(appeal_id, body, photos, user):
         selected = set(map(str, body.operator_photo_ids))
         allowed = set(db.scalars(select(AppealAttachment.id).where(AppealAttachment.appeal_id == appeal.id,
                          AppealAttachment.task_id == task.id))) if task and task.status in {"COMPLETED", "REJECTED", "CANCELLED"} else set()
-        total = len(selected) + len(photos) + len(set(body.chat_photo_ids)) + len(set(body.photo_ids))
-        if not selected <= allowed or total > MAX_PHOTOS:
-            raise HTTPException(422, f"Выберите до {MAX_PHOTOS} фотографий текущего результата исполнителя или своих")
+        if not selected <= allowed:
+            raise HTTPException(422, "Выберите фотографии текущего результата исполнителя")
+        if len(photos) + len(set(body.photo_ids)) > MAX_PHOTOS:
+            raise HTTPException(422, f"С устройства и из общих фотографий можно приложить до {MAX_PHOTOS} снимков")
+        chat_ids = set(map(str, body.chat_photo_ids))
+        db.execute(update(AppealFile).where(AppealFile.appeal_id == appeal.id,
+                   AppealFile.published_in_response).values(published_in_response=False))
+        if chat_ids:
+            eligible = close_chat_photos(appeal.id).with_only_columns(AppealFile.id).where(AppealFile.id.in_(chat_ids))
+            published = db.execute(update(AppealFile).where(AppealFile.id.in_(eligible))
+                                   .values(published_in_response=True).returning(AppealFile.id)).scalars().all()
+            if len(published) != len(chat_ids):
+                raise HTTPException(404, "Одна из фотографий переписки недоступна")
         db.execute(update(AppealAttachment).where(AppealAttachment.appeal_id == appeal.id).values(published=False))
         if selected:
             db.execute(update(AppealAttachment).where(AppealAttachment.id.in_(selected)).values(published=True))
-        for photo in [*photos, *close_photo_copies(db, appeal, body, user)]:
+        for photo in [*photos, *general_photo_copies(appeal, body, user)]:
             db.add(AppealAttachment(id=str(uuid4()), appeal_id=appeal.id, content=photo["original"],
                 preview=photo["preview"], width=photo["width"], height=photo["height"], published=True))
         if task and task.status in {"ASSIGNED", "IN_PROGRESS"}:
@@ -926,11 +938,7 @@ def attachment(appeal_id: int, photo_id: UUID, user: AppealReader, tenant: Db,
 
     with workspace_control_session(tenant) as db:
         find_appeal(db, appeal_id, user=user)
-        content = db.scalar(select(getattr(AppealAttachment, variant)).where(
-            AppealAttachment.id == str(photo_id), AppealAttachment.appeal_id == appeal_id))
-        if content is None:
-            raise HTTPException(404)
-        return image_response(content)
+        return image_response(attachment_bytes(db, appeal_id, photo_id, variant, published_only=False))
 
 
 @owner_router.get("/{appeal_id}/response-photos/download")
@@ -1000,7 +1008,6 @@ def create_subtask(appeal_id: int, body: SubtaskInput, user: AppealReader):
             previous.status, previous.finished_at = "CANCELLED", now()
         # Give each executor the original evidence without access to the parent's private chat.
         from app.appeal_files import store_files
-        from app.models import AppealFile
         store_files(db, child, [{"name": file.name, "media_type": file.media_type, "content": file.content}
                     for file in db.scalars(select(AppealFile).where(
                         AppealFile.appeal_id == parent.id, AppealFile.event_id.is_(None)))])

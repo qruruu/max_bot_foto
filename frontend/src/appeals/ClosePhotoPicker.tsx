@@ -34,12 +34,12 @@ export default function ClosePhotoPicker({endpoint, chooseGeneral, selected, cha
       <AttachmentButton label="Прикрепить фото" disabled={disabled} options={[
         {label: 'С устройства', action: openFiles, disabled: remaining <= 0},
         {label: 'Фото из переписки', action: () => show('chat')},
-        ...(chooseGeneral ? [{label: 'Общие фотографии', action: chooseGeneral}] : []),
+        ...(chooseGeneral ? [{label: 'Общие фотографии', action: chooseGeneral, disabled: remaining <= 0 && !selected.some(photo => photo.source === 'general')}] : []),
         ...(resultPhotos ? [{label: 'Фото исполнителя', action: () => show('result')}] : []),
       ]}/>
       {answerField}
     </div>
-    <p className="hint">До 10 фото по 25 МБ. Скриншот можно вставить в поле ответа.</p>
+    <p className="hint">Из переписки можно выбрать любое количество фото. С устройства и из общих фотографий — до 10 снимков суммарно, по 25 МБ каждый.</p>
     {source && <section className="appeal-close-source">
       <div className="section-title"><h3>{{chat: 'Фото из переписки', result: 'Фото исполнителя'}[source]}</h3>
         <button type="button" onClick={() => setSource(null)}>Свернуть</button>
@@ -50,7 +50,7 @@ export default function ClosePhotoPicker({endpoint, chooseGeneral, selected, cha
           const checked = selected.some(photo => matches(photo, item));
           return <label key={item.id}>
             <input type="checkbox" aria-label={'Выбрать фотографию ' + 'из переписки ' + (result.items.indexOf(item) + 1)}
-              checked={checked} disabled={disabled || (!checked && remaining <= 0)}
+              checked={checked} disabled={disabled}
               onChange={() => change(checked ? selected.filter(photo => !matches(photo, item)) : [...selected, item])}/>
             <img src={item.url} loading="lazy" alt=""/>
           </label>;
@@ -64,7 +64,7 @@ export default function ClosePhotoPicker({endpoint, chooseGeneral, selected, cha
     {!!selected.length && <div className="appeal-close-picked" aria-label="Фотографии, выбранные для ответа">
       {selected.map((item, index) => <button type="button" key={item.source + item.id} disabled={disabled}
         aria-label={'Убрать фото из ответа ' + (index + 1)} onClick={() => change(selected.filter(photo => !matches(photo, item)))}>
-        <img src={item.url} alt=""/> ×
+        <img src={item.url} loading="lazy" alt=""/> ×
       </button>)}
     </div>}
   </section>;

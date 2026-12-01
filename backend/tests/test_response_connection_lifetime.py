@@ -96,6 +96,7 @@ def test_database_connections_are_released_before_slow_file_transfer(monkeypatch
     "/api/inspection/organizations/00000000-0000-0000-0000-000000000000/photos/{}/preview",
     "/org/00000000-0000-0000-0000-000000000000/api/appeals/1/attachments/00000000-0000-0000-0000-{:012x}",
     "/org/00000000-0000-0000-0000-000000000000/api/appeals/1/files/00000000-0000-0000-0000-{:012x}",
+    "/api/public/appeals/wall/1/results/00000000-0000-0000-0000-{:012x}",
     "/api/platform/appeals/1/files/00000000-0000-0000-0000-{:012x}",
     "/org/00000000-0000-0000-0000-000000000000/api/appeals/shared-view/1/files/00000000-0000-0000-0000-{:012x}",
     "/api/inspection/organizations/00000000-0000-0000-0000-000000000000/appeals/1/files/00000000-0000-0000-0000-{:012x}",

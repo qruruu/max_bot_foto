@@ -209,8 +209,9 @@ it('submits the chosen subtask deadline with its operator and retains the parent
 });
 
 it('preserves the closing draft when opening the gallery and adds the returned selection to the response', async () => {
+  const items = Array.from({length: 12}, (_, i) => ({id: 'chat-' + i, url: '/chat-image-' + i}));
   vi.mocked(api).mockImplementation(async path => {
-    if (path.includes('/close-chat-photos?')) return {items: [{id: 'chat-file', url: '/chat-image'}], has_more: false};
+    if (path.includes('/close-chat-photos?')) return {items, has_more: false};
     return [];
   });
   const chooseGeneral = vi.fn();
@@ -222,7 +223,9 @@ it('preserves the closing draft when opening the gallery and adds the returned s
   const openPicker = () => click(element.querySelector<HTMLButtonElement>('dialog [aria-label="Прикрепить фото"]')!);
   await openPicker();
   await click(byText('Фото из переписки'));
-  await act(async () => element.querySelector<HTMLInputElement>('input[aria-label*="из переписки"]')!.click());
+  for (const checkbox of element.querySelectorAll<HTMLInputElement>('input[aria-label*="из переписки"]')) {
+    await act(async () => checkbox.click());
+  }
   await act(async () => {
     const answer = element.querySelector<HTMLTextAreaElement>('dialog textarea')!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(answer, 'Выполнено');
@@ -231,7 +234,7 @@ it('preserves the closing draft when opening the gallery and adds the returned s
   await openPicker();
   await click(byText('Общие фотографии'));
   const draft = chooseGeneral.mock.calls[0][0];
-  expect(draft).toMatchObject({appealId: 42, version: 3, answer: 'Выполнено', sourcePhotos: [{id: 'chat-file', source: 'chat'}]});
+  expect(draft).toMatchObject({appealId: 42, version: 3, answer: 'Выполнено', sourcePhotos: items.map(photo => ({...photo, source: 'chat'}))});
   const consumeDraft = vi.fn();
   await act(async () => {
     root.render(<AppealActions key="return" appeal={appeal} endpoint="/appeals" readOnly={false} changed={changed}
@@ -243,5 +246,5 @@ it('preserves the closing draft when opening the gallery and adds the returned s
   expect(consumeDraft).toHaveBeenCalledOnce();
   await click(byText('Подтвердить закрытие'));
   const [, , body] = vi.mocked(api).mock.calls.find(([path, method]) => path === '/appeals/42/close' && method === 'POST')!;
-  expect(JSON.parse((body as FormData).get('metadata') as string)).toMatchObject({chat_photo_ids: ['chat-file'], photo_ids: [10], comment: 'Выполнено'});
+  expect(JSON.parse((body as FormData).get('metadata') as string)).toMatchObject({chat_photo_ids: items.map(photo => photo.id), photo_ids: [10], comment: 'Выполнено'});
 });

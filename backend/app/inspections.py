@@ -28,7 +28,7 @@ from app.appeal_events import (
     record_event,
     unanswered_comments,
 )
-from app.appeal_photo_download import ResponsePhotoIds, response_photo_download
+from app.appeal_photo_download import ResponsePhotoIds, attachment_bytes, response_photo_download
 from app.appeal_search import appeal_search
 from app.appeal_statuses import AppealStatus, is_final
 from app.appeal_task_sharing import (
@@ -47,7 +47,6 @@ from app.domain import audit, now
 from app.inspection_auth import InspectorUser, inspector_dict, lock_inspector
 from app.media import media_path, preview_media_type
 from app.models import (
-    AppealAttachment,
     AppealFile,
     AppealPhoto,
     CitizenAppeal,
@@ -1018,10 +1017,7 @@ def inspector_response_download(organization_id: UUID, appeal_id: int, photo_id:
 
 def published_attachment_response(db, appeal, photo_id, variant):
     from app.appeal_workflow import image_response
-    photo = db.get(AppealAttachment, str(photo_id))
-    if not photo or photo.appeal_id != appeal.id or not photo.published:
-        raise HTTPException(404)
-    return image_response(getattr(photo, variant))
+    return image_response(attachment_bytes(db, appeal.id, photo_id, variant))
 
 
 @router.get("/organizations/{organization_id}/appeals/{appeal_id}")

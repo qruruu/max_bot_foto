@@ -410,14 +410,14 @@ def test_inspector_appeal_result_and_closure_stay_private(workflow):
     task = owner.get(endpoint).json()['task']
     assert len(task['photos']) == 10
     response = {'comment': 'Ответ проверяющему: нарушение устранено', 'operator_photo_ids': [photo['id'] for photo in task['photos']], 'expected_version': 3}
-    assert multipart(owner, endpoint + '/close', response, photos=1).status_code == 422
-    close = multipart(owner, endpoint + '/close', {**response, 'operator_photo_ids': response['operator_photo_ids'][:9]}, photos=1)
+    assert multipart(owner, endpoint + '/close', response, photos=11).status_code in (400, 422)
+    close = multipart(owner, endpoint + '/close', response, photos=1)
     assert close.status_code == 200, close.text
     inspector_detail = inspectors[0].get(inspection_endpoint + f'/{id}')
     assert inspector_detail.json()['status'] == 'RESOLVED'
     assert inspector_detail.json()['is_public'] is False
     assert inspector_detail.json()['public_response'].startswith('Ответ проверяющему')
-    assert len(inspector_detail.json()['response_photos']) == 10
+    assert len(inspector_detail.json()['response_photos']) == 11
     assert 'Служебный комментарий' not in inspector_detail.text
     assert inspectors[0].get(inspector_detail.json()['response_photos'][0]['url']).status_code == 200
     with TestClient(public_app) as citizen:

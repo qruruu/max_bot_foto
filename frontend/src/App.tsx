@@ -280,8 +280,7 @@ export function PhotoList({review=false,spam=false}:{review?:boolean;spam?:boole
   const draft = useResponsePhotoDraft();
   const reply = !!task && params.get('attach_reply') === '1';
   const response = reply && draft?.current?.appealId === task ? draft.current : null;
-  const selectionLimit = reply ? response ? MAX_PHOTOS - response.files.length - response.operatorPhotos.length
-    - response.sourcePhotos.filter(photo => photo.source === 'chat').length : 0 : task ? MAX_PHOTOS : MAX_DOWNLOAD_PHOTOS;
+  const selectionLimit = reply ? response ? MAX_PHOTOS - response.files.length : 0 : task ? MAX_PHOTOS : MAX_DOWNLOAD_PHOTOS;
   const [selected, setSelected] = useState<SelectedPhoto[]>(() => (listState?.selectedPhotos || response?.sourcePhotos
     .filter(photo => photo.source === 'general').map(photo => ({id: Number(photo.id), preview_url: photo.url})) || []).slice(0, selectionLimit));
   const [destination, setDestination] = useState<{kind: 'chat' | 'task'; photos: SelectedPhoto[]} | null>(null);

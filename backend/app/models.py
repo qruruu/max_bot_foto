@@ -242,6 +242,7 @@ class AppealAttachment(Base):
 
 class AppealFile(Base):
     __tablename__ = "appeal_files"
+    published_in_response: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     appeal_id: Mapped[int] = mapped_column(ForeignKey("citizen_appeals.id"), index=True)
     event_id: Mapped[int | None] = mapped_column(ForeignKey("appeal_events.id"), index=True)

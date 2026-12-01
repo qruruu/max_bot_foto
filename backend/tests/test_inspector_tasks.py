@@ -83,7 +83,7 @@ def test_task_forwarding_uses_workplace_chats_and_role_boundaries(workflow):
         assert download.headers["content-type"] == "image/jpeg"
         assert download.headers["content-disposition"] == f'attachment; filename="{filename}-{first}.jpg"'
     assert owner.get(admin_download, params=[*params, ("photo_id", unpublished)]).status_code == 404
-    assert owner.get(admin_download, params={"photo_id": [first] * 11}).status_code == 422
+    assert owner.get(admin_download, params={"photo_id": [first] * 51}).status_code == 422
     assert operator.get(admin_download, params=params).status_code == 404
     assert inspectors[0].get(shared_inspector_download, params=params).status_code == 404
     assert operator.get(shared_staff_download, params=params).status_code == 404

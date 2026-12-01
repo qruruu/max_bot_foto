@@ -39,6 +39,8 @@ export default function AppealActions({appeal, endpoint, readOnly, changed, disc
   const taskId = useRef(appeal.task?.id);
   const [responseVersion, setResponseVersion] = useState(resumedDraft?.version ?? appeal.version);
   const [sourcePhotos, setSourcePhotos] = useState<ClosePhoto[]>(resumedDraft?.sourcePhotos || []);
+  const generalPhotoCount = sourcePhotos.filter(photo => photo.source === 'general').length;
+  const copiedPhotoCount = files.length + generalPhotoCount;
   const photoCount = selectedPhotos.length + files.length + sourcePhotos.length;
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [preparing, setPreparing] = useState(false), sending = useRef(false);
@@ -96,7 +98,7 @@ export default function AppealActions({appeal, endpoint, readOnly, changed, disc
     finally {sending.current = false; setPreparing(false); setBusy(false);}
   }
   function updateFiles(next: File[]) {
-    if (next.length + sourcePhotos.length + selectedPhotos.length > MAX_PHOTOS && next.length >= files.length) {
+    if (next.length + generalPhotoCount > MAX_PHOTOS && next.length >= files.length) {
       setError(`Можно приложить до ${MAX_PHOTOS} фото или скриншотов`);
       return;
     }
@@ -195,7 +197,7 @@ export default function AppealActions({appeal, endpoint, readOnly, changed, disc
       {error && <p className="error" role="alert">{error}</p>}
       <form className="appeal-close-form" onSubmit={event => {
         event.preventDefault();
-        if (answer.trim() && photoCount <= MAX_PHOTOS) {
+        if (answer.trim() && copiedPhotoCount <= MAX_PHOTOS) {
           void send('/close', upload({expected_version: responseVersion, status: decision, comment: answer, operator_photo_ids: selectedPhotos,
             chat_photo_ids: sourcePhotos.filter(photo => photo.source === 'chat').map(photo => photo.id),
             photo_ids: sourcePhotos.filter(photo => photo.source === 'general').map(photo => photo.id)}));
@@ -208,14 +210,14 @@ export default function AppealActions({appeal, endpoint, readOnly, changed, disc
           <ClosePhotoPicker endpoint={endpoint + '/' + appeal.id} selected={sourcePhotos}
             chooseGeneral={chooseGeneral ? () => chooseGeneral({appealId: appeal.id, version: responseVersion,
               decision, answer, files, operatorPhotos: selectedPhotos, sourcePhotos}) : undefined}
-            change={setSourcePhotos} remaining={MAX_PHOTOS - photoCount} disabled={busy} openFiles={openFiles}
+            change={setSourcePhotos} remaining={MAX_PHOTOS - copiedPhotoCount} disabled={busy} openFiles={openFiles}
             answerField={<textarea id={answerId} value={answer} disabled={busy} maxLength={4000}
               onPaste={event => {const images = pastedImages(event); if (images.length) updateFiles([...files, ...images]);}}
               onChange={event => setAnswer(event.target.value)} placeholder="Результат рассмотрения обращения"/>}
             resultPhotos={appeal.task && ['COMPLETED', 'REJECTED', 'CANCELLED'].includes(appeal.task.status) && !!appeal.task.photos.length
               ? <div className="appeal-result-selection">{appeal.task.photos.map(photo => <label key={photo.id}>
                 <input type="checkbox" aria-label="Выбрать фотографию результата" checked={selectedPhotos.includes(photo.id)}
-                  disabled={busy || (!selectedPhotos.includes(photo.id) && photoCount >= MAX_PHOTOS)}
+                  disabled={busy}
                   onChange={event => setSelectedPhotos(current => event.target.checked ? [...current, photo.id] : current.filter(id => id !== photo.id))}/>
                 <img src={photo.preview_url} alt=""/>
               </label>)}</div> : undefined}/>}/>
@@ -226,10 +228,10 @@ export default function AppealActions({appeal, endpoint, readOnly, changed, disc
           </button>)}
         </div>}
         {!!appeal.children?.some(child => !child.is_final) && <p className="hint">При закрытии незавершённые подзадачи будут закрыты вместе с родительской задачей.</p>}
-        {photoCount > 0 && <p className="hint">Всего фото в ответе {photoCount} из {MAX_PHOTOS}.</p>}
+        {photoCount > 0 && <p className="hint">Всего фото в ответе: {photoCount}.</p>}
         <div className="owner-appeal-header-actions">
           <button type="button" disabled={busy} onClick={() => setConfirmClose(false)}>Отмена</button>
-          <button type="submit" className="primary" disabled={busy || !answer.trim() || photoCount > MAX_PHOTOS}>
+          <button type="submit" className="primary" disabled={busy || !answer.trim() || copiedPhotoCount > MAX_PHOTOS}>
             {preparing ? 'Подготавливаем фото…' : busy ? 'Сохраняем…' : decisionText.confirm}
           </button>
         </div>

@@ -11,6 +11,7 @@ from app.appeal_images import MAX_PHOTO_BYTES, MAX_PHOTOS
 from app.appeal_seo import router as seo_router
 from app.appeal_sharing import router as sharing_router
 from app.appeals import public_router
+from app.preview_admission import PreviewAdmission
 from app.request_timing import RequestTiming
 from app.security_telemetry import SecurityTelemetry
 
@@ -54,6 +55,7 @@ app.include_router(public_router)
 app.include_router(sharing_router)
 app.include_router(seo_router)
 app.add_middleware(SecurityTelemetry)
+app.add_middleware(PreviewAdmission)
 app.add_middleware(AppealBodyLimit)
 app.add_middleware(RequestTiming)
 

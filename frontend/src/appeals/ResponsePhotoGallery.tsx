@@ -75,7 +75,7 @@ export default function ResponsePhotoGallery({photos = [], path, selected, setSe
           const {left, bottom} = event.currentTarget.getBoundingClientRect();
           setMenu({id: photo.id, x: left, y: bottom, row: event.currentTarget});
         }}>
-        <img src={photo.preview_url} alt=""/>
+        <img src={photo.preview_url} loading="lazy" alt=""/>
         {marked && <span className="appeal-response-photo-check" aria-hidden="true"><Check size={14}/></span>}
       </a>;
     })}</div>

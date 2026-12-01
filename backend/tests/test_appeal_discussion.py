@@ -460,3 +460,62 @@ def test_task_edits_and_archive_photo_reply_are_recorded(workflow):
     result = multipart(owner, endpoint + '/close', close, False)
     assert result.status_code == 200, result.text
     assert len(owner.get(endpoint).json()['response_photos']) == 2
+
+
+def test_publish_chat_photos_without_copying_files(workflow):
+    from base64 import b64encode
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from sqlalchemy import func, select
+    from test_appeal_images import frame
+
+    from app.models import AppealAttachment, AppealFile
+
+    owner, scopes, operators, operator_ids, addresses, _ = workflow
+    scope = scopes[0]
+    with TestClient(public_app) as citizen:
+        receipt = submit(citizen, metadata(scope, addresses[0]))
+        assert receipt.status_code == 201
+        appeal_id = owner.get(scope.prefix + "/api/appeals").json()["items"][0]["id"]
+        path = scope.prefix + f"/api/appeals/{appeal_id}"
+        wall = f"/api/public/appeals/wall/{appeal_id}"
+        assert owner.post(path + "/assign", json={"operator_id": operator_ids[0], "expected_version": 1}).is_success
+        jpeg = b64encode(frame(size=(300, 240))).decode()
+        for count in (7, 6):
+            sent = operators[0].post(path + "/comments", json={"client_id": str(uuid4()), "screenshots": [jpeg] * count})
+            assert sent.status_code == 201, sent.text
+        available = owner.get(path + "/close-chat-photos").json()["items"]
+        ids = [file["id"] for file in available]
+        assert len(ids) == 13
+        chosen, private = ids[:-1], ids[-1]
+        assert citizen.get(wall + "/results/" + chosen[0]).status_code == 404
+        version = owner.get(path).json()["version"]
+        close = {"comment": "Готово", "expected_version": version, "chat_photo_ids": chosen + [chosen[0]]}
+        assert multipart(operators[0], path + "/close", close, False).status_code == 403
+        assert submit(citizen, metadata(scopes[1], addresses[1])).is_success
+        other = scopes[1].prefix + "/api/appeals"
+        other += "/" + str(owner.get(other).json()["items"][0]["id"])
+        assert owner.post(other + "/comments", json={"client_id": str(uuid4()), "screenshots": [jpeg]}).is_success
+        foreign_id = owner.get(other + "/close-chat-photos").json()["items"][0]["id"]
+        assert multipart(owner, path + "/close", {**close, "chat_photo_ids": chosen + [foreign_id]}, False).status_code == 404
+        assert multipart(owner, path + "/close", close, False).is_success
+        assert {item["id"] for item in citizen.get(wall).json()["response"]["photos"]} == set(chosen)
+        assert citizen.get(wall + "/results/" + private).status_code == 404
+        assert owner.get(path + "/attachments/" + private).status_code == 404
+        with control_session() as db:
+            assert db.scalar(select(func.count()).select_from(AppealAttachment)
+                             .where(AppealAttachment.appeal_id == appeal_id)) == 0
+            source = db.get(AppealFile, chosen[0]).content
+        assert citizen.get(wall + "/results/" + chosen[0]).content == source
+        assert owner.get(path + "/response-photos/download", params={"photo_id": chosen[0]}).content == source
+        archive = owner.get(path + "/response-photos/download", params={"photo_id": chosen})
+        assert archive.is_success
+        with ZipFile(BytesIO(archive.content)) as files:
+            assert len(files.namelist()) == len(chosen)
+        assert owner.get(path + "/response-photos/download", params={"photo_id": private}).status_code == 404
+        assert owner.patch(path, json={"status": "IN_REVIEW", "owner_note": "", "expected_version": version + 1}).is_success
+        assert citizen.get(wall + "/results/" + chosen[0]).status_code == 404
+        assert multipart(owner, path + "/close", {**close, "expected_version": version + 2, "chat_photo_ids": [private]}, False).is_success
+        assert citizen.get(wall + "/results/" + chosen[0]).status_code == 404
+        assert citizen.get(wall + "/results/" + private).is_success
