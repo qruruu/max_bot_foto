@@ -43,3 +43,6 @@ for url in urls:
 print(f"Verified migration {head} in {len(urls)} databases")
 PY
 echo "Verified release $APP_REVISION"
+if [ -x /opt/metka-monitor/.venv/bin/python ] && [ -f /etc/metka-monitor/config.json ]; then
+    PYTHONPATH=/opt/metka-monitor /opt/metka-monitor/.venv/bin/python deploy/confirm-integrity.py
+fi
