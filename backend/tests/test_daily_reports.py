@@ -368,3 +368,65 @@ def test_initial_fill_command_targets_shashko_only_and_never_overwrites_settings
     assert owner.get(scopes[1].prefix + BASE + "/settings").json()["version"] == 0
     main()
     assert owner.get(path + "/settings").json() == settings
+
+
+def test_contract_changes_move_existing_originals_automatically(admin, db, monkeypatch):
+    from app.models import Job
+    from app.processing import move_contract_original
+    from test_disk_folders import CompanyDisk
+
+    district = District(name="11А мкр", geometry=from_shape(MultiPolygon([Polygon(
+        [(0, 0), (0, 1), (1, 1), (1, 0), (0, 0)])]), srid=4326))
+    inbox = Inbox(max_chat_id=100, message_id="archive", payload={})
+    db.add_all([district, inbox])
+    db.flush()
+    import hashlib
+    from app.disk_folders import photo_destination
+    disk = CompanyDisk()
+    monkeypatch.setattr("app.processing.YandexDisk", lambda: disk)
+    photos = []
+    for index, (district_id, cohort, spam) in enumerate([
+        (district.id, "production", False), (None, "production", False),
+        (district.id, "test", False), (district.id, "production", True),
+    ]):
+        content = f"photo-{index}".encode()
+        digest = hashlib.sha256(content).hexdigest()
+        photo = Photo(inbox_id=inbox.id, attachment_index=index, max_chat_id=100, max_message_id="archive",
+                      chat_name="Архив", district_id=district_id, cohort=cohort, is_spam=spam,
+                      sha256=digest, extension=".jpg", photo_date=date(2026, 12, 4))
+        db.add(photo)
+        db.flush()
+        photo.yandex_disk_path = photo_destination(db, photo)
+        disk.files[photo.yandex_disk_path] = content
+        photos.append(photo)
+    db.commit()
+    photo_id, unassigned_id = photos[0].id, photos[1].id
+    original = photos[0].yandex_disk_path
+    settings = admin.get(BASE + "/settings").json()
+    config = settings["config"]
+
+    def save(expected):
+        result = admin.put(BASE + "/settings", json=settings)
+        assert result.status_code == 200, result.text
+        settings["version"] = result.json()["version"]
+        ids = db.scalars(select(Job.object_id).where(
+            Job.dedupe_key.like(f"contract-move:{settings['version']}:%"))).all()
+        assert set(ids) == set(expected)
+        for id in ids:
+            move_contract_original(id)
+        db.expire_all()
+
+    config["contracts"] = [{"id": "a", "number": "60", "prefix": "А", "next_number": 1}]
+    config["areas"] = [{"id": "group", "contract_id": "a", "name": "11А", "district_ids": [district.id]}]
+    save([photo_id, unassigned_id])
+    assert "/Контракт 60/" in photos[0].yandex_disk_path
+    assert "/Без контракта/" in photos[1].yandex_disk_path
+    config["contracts"][0]["number"] = "61"
+    save([photo_id])
+    assert "/Контракт 61/" in photos[0].yandex_disk_path
+    config["contracts"][0]["next_number"] = 2
+    save([])
+    config["contracts"], config["areas"] = [], []
+    save([photo_id, unassigned_id])
+    assert photos[0].yandex_disk_path == original
+    assert len(disk.files) == 4 and disk.files[original] == b"photo-0"

@@ -158,6 +158,8 @@ def synchronize(db: Session, photo: Photo, disk: YandexDisk):
 def _synchronize(db: Session, photo: Photo, disk: YandexDisk):
     if photo.preview_removed_at is not None:
         return
+    if photo.cohort == "production" and not photo.is_spam:
+        db.execute(text("SELECT pg_advisory_xact_lock_shared(7021, 1)"))
     desired = photo_destination(db, photo)
     target = transfer_target(db, photo, desired)
     transfer_original(db, photo, disk, target)
@@ -363,6 +365,16 @@ def process_batch(inbox_id: int):
         # Signed attachment URLs are no longer needed after durable storage.
         inbox.payload = {}
         db.commit()
+
+
+def move_contract_original(photo_id):
+    with photo_lock(photo_id), Session(engine()) as db:
+        photo = db.get(Photo, photo_id)
+        if (not photo or photo.preview_removed_at is not None or photo.is_spam
+                or photo.cohort != "production" or not photo.sha256 or not photo.yandex_disk_path):
+            return
+        if photo.yandex_disk_path != photo_destination(db, photo):
+            synchronize(db, photo, YandexDisk())
 
 
 def sync_photo(photo_id: int, job_id: int | None = None):

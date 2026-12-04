@@ -22,6 +22,7 @@ from app.daily_report_schemas import (
     ReportingVersionInput,
 )
 from app.day_verification import confirmed_condition
+from app.disk_folders import queue_contract_moves
 from app.domain import audit, now
 from app.models import (
     DailyReport,
@@ -211,6 +212,7 @@ def save_settings(body: ReportingSettingsInput, db: Db, user: Configurator):
     codes = {code for w in body.config.works for code in w.photo_codes}
     if district_ids - set(db.scalars(select(District.id))) or codes - set(db.scalars(select(WorkType.code))):
         raise HTTPException(422, "Выбран неизвестный микрорайон или вид фотографии")
+    old_config = row.config if row else {}
     body.config = catalog_names(db, body.config)
     if row:
         previous = ReportingConfig.model_validate(row.config)
@@ -228,6 +230,7 @@ def save_settings(body: ReportingSettingsInput, db: Db, user: Configurator):
     else:
         row = DailyReportingSettings(id=1, version=1, config=body.config.model_dump())
         db.add(row)
+    queue_contract_moves(db, old_config, row.config, row.version)
     audit(db, user.id, "DAILY_REPORT_SETTINGS", "daily_reporting_settings", 1, None, {"version": row.version})
     db.commit()
     return {"version": row.version, "config": row.config}

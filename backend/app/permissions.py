@@ -142,6 +142,8 @@ def permission_catalog():
 def job_permission(kind):
     if kind in {"PUBLISH", "EXCHANGE_GC", "ARCHIVE_ORGANIZE"}:
         return Permission.EXCHANGE_MANAGE
+    if kind == "CONTRACT_MOVE":
+        return Permission.DAILY_REPORTS_CONFIGURE
     if kind == "TRAIN":
         return Permission.LEARNING_MANAGE
     if kind == "REGEO":

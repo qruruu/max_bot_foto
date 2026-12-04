@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import String, cast, literal, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.auth import AdminUser, Db
@@ -16,7 +17,7 @@ from app.config import settings
 from app.db import engine
 from app.domain import audit, safe_component, storage_path
 from app.integrations import YandexDisk
-from app.models import Audit, DailyReportingSettings, DiskFolderSettings, District, ExchangeState
+from app.models import Audit, DailyReportingSettings, DiskFolderSettings, District, ExchangeState, Job, Photo
 from app.schemas import StrictModel
 from app.work_types import work_catalog
 
@@ -112,6 +113,30 @@ def contract_archive_folder(contracts, areas, district_id):
     if sum(safe_component(c["number"], 100).casefold() == name.casefold() for c in contracts) > 1:
         return f"Контракт {name} [{contract['id']}]"
     return f"Контракт {name}"
+
+
+def queue_contract_moves(db, before, after, version):
+    old = before.get("contracts", []), before.get("areas", [])
+    new = after.get("contracts", []), after.get("areas", [])
+    districts = {d for areas in (old[1], new[1]) for area in areas for d in area["district_ids"]}
+    changed = {d for d in districts if contract_archive_folder(*old, d) != contract_archive_folder(*new, d)}
+    if bool(old[0]) != bool(new[0]):
+        # First or last contract also changes the destination of unassigned photos.
+        affected = or_(Photo.district_id.is_(None), Photo.district_id.not_in(districts - changed))
+    elif changed:
+        affected = Photo.district_id.in_(changed)
+    else:
+        return
+    jobs = select(literal("CONTRACT_MOVE"), Photo.id,
+                  literal(f"contract-move:{version}:") + cast(Photo.id, String),
+                  literal("PENDING"), literal(0)).where(
+        affected, Photo.cohort == "production", Photo.is_spam.is_(False),
+        Photo.preview_removed_at.is_(None), Photo.sha256.is_not(None),
+        or_(Photo.yandex_disk_path.is_not(None), Photo.analyzed_at.is_not(None)),
+    )
+    db.execute(insert(Job).from_select(
+        ["kind", "object_id", "dedupe_key", "status", "attempts"], jobs
+    ).on_conflict_do_nothing(index_elements=[Job.dedupe_key]))
 
 
 def photo_destination(db, photo):

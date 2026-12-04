@@ -1086,7 +1086,7 @@ def job_chat_condition(user):
     if allowed_chat_ids(user) is None:
         return text("true")
     return (
-        Job.kind.in_(["SYNC", "REMOVE_PREVIEW"])
+        Job.kind.in_(["SYNC", "REMOVE_PREVIEW", "CONTRACT_MOVE"])
         & select(Photo.id).where(Photo.id == Job.object_id, chat_condition(user)).exists()
     ) | (
         Job.kind.in_(["BATCH", "REPLY"])
@@ -1118,10 +1118,10 @@ def retry_job(job_id: int, db: Db, user: JobManager):
         raise HTTPException(404, "Задача не найдена")
     if not can_retry_job(user, job.kind):
         raise HTTPException(403, "Нет доступа к функции этой задачи")
-    if job.kind in {"SYNC", "REMOVE_PREVIEW", "BATCH", "REPLY"}:
+    if job.kind in {"SYNC", "REMOVE_PREVIEW", "CONTRACT_MOVE", "BATCH", "REPLY"}:
         condition = (
             Photo.id == job.object_id
-            if job.kind in {"SYNC", "REMOVE_PREVIEW"}
+            if job.kind in {"SYNC", "REMOVE_PREVIEW", "CONTRACT_MOVE"}
             else Photo.inbox_id == job.object_id
         )
         if db.scalar(select(Photo.id).where(condition, Photo.is_spam).limit(1)):

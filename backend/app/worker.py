@@ -47,7 +47,7 @@ def run_once(kinds: list[str] | None = None) -> bool:
                     Job.status.in_(["PENDING", "RUNNING"]),
                     Job.next_run_at <= now(),
                     Job.kind.not_in(["PUBLISH", "EXCHANGE_GC"]),
-                    Job.kind.in_(kinds) if kinds else Job.kind.not_in(["TRAIN", "ARCHIVE_ORGANIZE"]),
+                    Job.kind.in_(kinds) if kinds else Job.kind.not_in(["TRAIN", "ARCHIVE_ORGANIZE", "CONTRACT_MOVE"]),
                 )
                 .order_by(Job.next_run_at, Job.id)
                 .limit(30)
@@ -70,6 +70,10 @@ def run_once(kinds: list[str] | None = None) -> bool:
                 try:
                     if kind == "BATCH":
                         process_batch(object_id)
+                    elif kind == "CONTRACT_MOVE":
+                        from app.processing import move_contract_original
+
+                        move_contract_original(object_id)
                     elif kind == "SYNC":
                         sync_photo(object_id, job_id=job_id)
                     elif kind == "REMOVE_PREVIEW":
