@@ -62,7 +62,12 @@ it('selects districts and adds work from the existing company catalog',async()=>
   await mount('/contracts');
   const box=element.querySelector<HTMLInputElement>('input[aria-label="ЭА.2026.00058: 12 мкр"]')!;
   await act(async()=>{box.click();await tick();});
-  await click('Сохранить контракты');
+  expect(element.querySelector('.contract-save-bar')).not.toBeNull();
+  await click('Отменить');
+  expect(box.checked).toBe(false);
+  expect(element.querySelector('.contract-save-bar')).toBeNull();
+  await act(async()=>{box.click();await tick();});
+  await click('Сохранить');
   await mount('/daily-reports?tab=settings');
   expect(element.contains(box)).toBe(false);
   await select('Вид работы из справочника','SNOW_MANUAL');

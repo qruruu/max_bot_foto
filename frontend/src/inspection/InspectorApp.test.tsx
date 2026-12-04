@@ -139,6 +139,8 @@ it('offers both maps and saves the personal sidebar order through the inspector 
 });
 
 it('links visible cards and map points, and keeps the map when closing a photo',async()=>{
+  HTMLDialogElement.prototype.showModal = function () {this.setAttribute('open', '');};
+  HTMLDialogElement.prototype.close = function () {this.removeAttribute('open');};
   const fallback=vi.mocked(api).getMockImplementation()!;
   const endpoint='/inspection/organizations/company/photos/map?district_id=2&';
   const sample={...photo,latitude:61.1,longitude:72.6,preview_url:'/api/inspection/organizations/company/photos/85/preview'};
@@ -187,12 +189,18 @@ it('links visible cards and map points, and keeps the map when closing a photo',
   const oldMarker = addToMap.mock.lastCall![0];
   expect(placemark).toHaveBeenCalledWith([72.6,61.1],{},expect.objectContaining({preset:'islands#circleDotIcon',iconColor:'#000',zIndex:10000}));
   await act(async()=>{element.querySelector<HTMLButtonElement>('[data-map-photo="85"] button')!.click();await tick();});
+  expect(element.querySelector('dialog.chat-photo-viewer img')?.getAttribute('src')).toBe(sample.preview_url);
+  expect(element.querySelector('.inspection-photo-detail')).toBeNull();
+  await act(async()=>{element.querySelector<HTMLButtonElement>('[aria-label="Закрыть просмотр"]')!.click();await tick();});
   expect(removeFromMap).toHaveBeenCalledWith(oldMarker);
   expect(setObjectOptions).toHaveBeenLastCalledWith(85,{iconColor:'#000'});
   expect(element.querySelectorAll('article.is-selected')).toHaveLength(1);
   await act(async()=>{pointClick({get:()=>86});await tick();});
   expect(setObjectOptions).toHaveBeenLastCalledWith(85,{iconColor:'#1e98ff'});
   await act(async()=>{element.querySelector<HTMLButtonElement>('[data-map-photo="85"] button')!.click();await tick();});
+  expect(element.querySelector('dialog.chat-photo-viewer img')?.getAttribute('src')).toBe(sample.preview_url);
+  expect(element.querySelector('.inspection-photo-detail')).toBeNull();
+  await act(async()=>{element.querySelector<HTMLButtonElement>('[aria-label="Закрыть просмотр"]')!.click();await tick();});
   await act(async()=>{element.querySelector<HTMLAnchorElement>('article.is-selected a')!.click();await tick();});
   expect(element.querySelector('.inspection-photo-detail h1')?.textContent).toBe('Фотография #85');
   await act(async()=>{button('К карте').click();await tick();});
