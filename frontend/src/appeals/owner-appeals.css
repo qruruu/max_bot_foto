@@ -578,3 +578,15 @@
   background: #1d4ed8;
   border-color: #1d4ed8;
 }
+
+.appeal-quick-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.appeal-quick-filters button[aria-pressed="true"] {
+  border-color: var(--accent, var(--green));
+  color: var(--accent, var(--green));
+  background: var(--surface-soft);
+}

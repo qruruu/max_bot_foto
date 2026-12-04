@@ -12,9 +12,9 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import Field, field_validator
-from sqlalchemy import delete, func, insert, literal, select, text, update
+from sqlalchemy import and_, delete, or_, func, insert, literal, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session, aliased, load_only
 
 from app import appeal_reporting as reporting
 from app.appeal_archive import ArchiveInput, archived_condition, is_archived, set_archived
@@ -28,7 +28,7 @@ from app.appeal_events import (
     record_event,
     unanswered_comments,
 )
-from app.appeal_photo_download import ResponsePhotoIds, attachment_bytes, response_photo_download
+from app.appeal_photo_download import ResponsePhotoIds, attachment_bytes, published_chat_ids, response_photo_download
 from app.appeal_search import appeal_search
 from app.appeal_statuses import AppealStatus, is_final
 from app.appeal_task_sharing import (
@@ -48,8 +48,10 @@ from app.domain import audit, now
 from app.inspection_auth import InspectorUser, inspector_dict, lock_inspector
 from app.media import media_path, preview_media_type
 from app.models import (
+    AppealAttachment,
     AppealFile,
     AppealPhoto,
+    AppealTask,
     CitizenAppeal,
     District,
     InspectionAgency,
@@ -795,11 +797,37 @@ async def create_inspector_appeal(organization_id: UUID, request: Request, db: D
     return await run_in_threadpool(save_inspector_appeal, organization_id, user.id, body, photos, documents)
 
 
+def inspection_appeal_quick_filters():
+    parent = aliased(CitizenAppeal)
+    parent_deadline = select(parent.inspector_due_date).where(
+        parent.id == CitizenAppeal.parent_id
+    ).correlate(CitizenAppeal).scalar_subquery()
+    task_deadline = select(AppealTask.due_date).where(
+        AppealTask.id == reporting.latest_id(), AppealTask.status.in_(("ASSIGNED", "IN_PROGRESS"))
+    ).correlate(CitizenAppeal).scalar_subquery()
+    deadline = func.coalesce(parent_deadline, CitizenAppeal.inspector_due_date, task_deadline)
+    active = and_(CitizenAppeal.status.in_(("NEW", "IN_REVIEW", "ASSIGNED", "IN_PROGRESS")),
+                  CitizenAppeal.resolved_at.is_(None), CitizenAppeal.archived_at.is_(None))
+    current_day = reporting.today()
+    return deadline, {
+        "result": or_(
+            CitizenAppeal.status == "COMPLETED",
+            func.btrim(CitizenAppeal.public_response) != "",
+            select(AppealAttachment.id).where(AppealAttachment.appeal_id == CitizenAppeal.id,
+                                              AppealAttachment.published).exists(),
+            published_chat_ids(CitizenAppeal.id).exists(),
+        ),
+        "today": and_(active, deadline == current_day),
+        "overdue": and_(active, deadline < current_day),
+    }
+
+
 @router.get("/organizations/{organization_id}/appeals")
 def appeals(organization_id: UUID, db: Db, user: InspectorUser, page: int = Query(default=1, ge=1),
             status: AppealStatus | None = None,
             archived: bool = False, q: str = Query(default="", max_length=200),
-            category: str = Query(default="", max_length=60), source: reporting.SourceFilter = 'all'):
+            category: str = Query(default="", max_length=60), source: reporting.SourceFilter = 'all',
+            quick: Literal['result', 'today', 'overdue'] | None = None):
     authorized_organization(db, user, organization_id)
     scope = inspector_appeal_scope(organization_id, user)
     condition = scope
@@ -811,14 +839,22 @@ def appeals(organization_id: UUID, db: Db, user: InspectorUser, page: int = Quer
         condition = condition & match
     for match in reporting.filters(category, source=source):
         condition = condition & match
-    rows = list(db.scalars(select(CitizenAppeal).where(condition)
-                          .order_by(CitizenAppeal.id.desc()).offset((page - 1) * 20).limit(20)))
-    messages = unanswered_comments(db, [appeal.id for appeal in rows], user, inspector=True)
-    return {"total": db.scalar(select(func.count()).select_from(CitizenAppeal).where(condition)), "page": page, "page_size": 20,
+    deadline, quick_filters = inspection_appeal_quick_filters()
+    counts = db.execute(select(
+        *(func.count().filter(predicate).label(name) for name, predicate in quick_filters.items())
+    ).select_from(CitizenAppeal).where(condition)).one()._mapping
+    if quick:
+        condition = condition & quick_filters[quick]
+    rows = db.execute(select(CitizenAppeal, deadline, quick_filters["overdue"]).where(condition)
+                      .order_by(CitizenAppeal.id.desc()).offset((page - 1) * 20).limit(20)).all()
+    messages = unanswered_comments(db, [appeal.id for appeal, _, _ in rows], user, inspector=True)
+    total = counts[quick] if quick else db.scalar(select(func.count()).select_from(CitizenAppeal).where(condition))
+    return {"total": total, "page": page, "page_size": 20, "quick_counts": dict(counts),
             "yandex_maps_api_key": base_settings().yandex_maps_api_key,
             "public_url": base_settings().public_appeals_origin.rstrip("/") or "/appeals",
             "filter_options": reporting.options(db, [scope], show_assignments=False),
-            "items": [{**restricted_appeal(db, a), "unanswered_comments": messages.get(a.id, 0)} for a in rows]}
+            "items": [{**restricted_appeal(db, appeal), "due_date": due, "overdue": bool(overdue),
+                       "unanswered_comments": messages.get(appeal.id, 0)} for appeal, due, overdue in rows]}
 
 
 @router.get("/organizations/{organization_id}/appeals/statistics")

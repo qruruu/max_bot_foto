@@ -528,3 +528,23 @@ it('links the appeal map to a separate browser tab', async () => {
   expect(link?.target).toBe('_blank');
   expect(element.querySelector('.photo-map-panel')).toBeNull();
 });
+
+it('toggles a quick filter while retaining counts for the selected organization', async () => {
+  const endpoint = '/inspection/organizations/company/appeals';
+  vi.mocked(api).mockImplementation(async path => {
+    const filtered = path.includes('quick=overdue');
+    return {items: filtered ? [] : [row], total: filtered ? 0 : 1, page: 1, page_size: 20,
+      quick_counts: {result: 1, today: 0, overdue: 0}};
+  });
+  await act(async () => {root.render(<MemoryRouter><OwnerAppeals endpoint={endpoint} readOnly/></MemoryRouter>); await tick();});
+  const overdue = [...element.querySelectorAll<HTMLButtonElement>('.appeal-quick-filters button')]
+    .find(button => button.textContent?.includes('Просрочено'))!;
+  expect(overdue.textContent).toContain('0');
+  await act(async () => {overdue.click(); await tick();});
+  expect(api).toHaveBeenLastCalledWith(endpoint + '?page=1&quick=overdue', 'GET', undefined, expect.any(AbortSignal));
+  expect(overdue.getAttribute('aria-pressed')).toBe('true');
+  expect(element.textContent).toContain('Ничего не найдено');
+  await act(async () => {overdue.click(); await tick();});
+  expect(api).toHaveBeenLastCalledWith(endpoint + '?page=1', 'GET', undefined, expect.any(AbortSignal));
+  expect(overdue.getAttribute('aria-pressed')).toBe('false');
+});

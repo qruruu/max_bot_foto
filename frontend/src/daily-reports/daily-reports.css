@@ -14,3 +14,10 @@
   .daily-day-picker > label { max-width: none; }
   .daily-bottom-bar { bottom: 0; padding: 10px; gap: 8px; }
 }
+
+.contract-save-bar {
+  flex-wrap: wrap;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  padding: 10px 14px;
+}
+.contract-save-bar > .error { width: 100%; }

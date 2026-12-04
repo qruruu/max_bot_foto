@@ -33,7 +33,9 @@ type Appeal = {id: number; number: string; city: string; address: string; place:
   parent_id?: number | null; inspector_due_date?: string | null; child_count?: number; due_date?: string | null; operator_name?: string; overdue?: boolean; can_share?: boolean};
 type Photo = {stamp_latitude?: number | null; stamp_longitude?: number | null; stamp_pending?: boolean; id: string; url: string; preview_url: string; original_url: string; captured_at: string; latitude: number; longitude: number; accuracy: number};
 type Detail = Appeal & WorkflowAppeal & {photos: Photo[]; cancelled_by_inspector?: boolean; latitude?: number; longitude?: number; yandex_maps_api_key?: string};
-type Page = {items: Appeal[]; total: number; page: number; page_size: number; categories: Record<string, string>; public_url: string; yandex_maps_api_key?: string; can_manage?: boolean; can_execute?: boolean; filter_options?: AppealFilterOptions};
+const quickChoices = {result: 'Есть результат', today: 'Срок сегодня', overdue: 'Просрочено'} as const;
+type QuickFilter = keyof typeof quickChoices;
+type Page = {quick_counts?: Record<QuickFilter, number>; items: Appeal[]; total: number; page: number; page_size: number; categories: Record<string, string>; public_url: string; yandex_maps_api_key?: string; can_manage?: boolean; can_execute?: boolean; filter_options?: AppealFilterOptions};
 type WorkType = {code: string; name: string};
 const statuses = appealStatuses;
 const moment = (value: string) => new Date(value).toLocaleString('ru-RU', {dateStyle: 'short', timeStyle: 'short'});
@@ -68,6 +70,7 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [revision, setRevision] = useState(0);
   const [archived, setArchived] = useState(false);
   const [showStatistics, setShowStatistics] = useState(false), [categoryFilter, setCategoryFilter] = useState(''), [operatorFilter, setOperatorFilter] = useState(''), [deadlineFilter, setDeadlineFilter] = useState('any');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter | ''>('');
   const [source, setSource] = useState<AppealSource>('all');
   const [filterOptions, setFilterOptions] = useState<AppealFilterOptions | null>(null);
   const [selectedResponsePhotos, setSelectedResponsePhotos] = useState<string[]>([]);
@@ -98,6 +101,7 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
         if (query) params.set('q', query);
         if (categoryFilter) params.set('category', categoryFilter);
         if (operatorFilter) params.set('operator', operatorFilter);
+        if (readOnly && quickFilter) params.set('quick', quickFilter);
         if (deadlineFilter !== 'any') params.set('deadline', deadlineFilter);
         const result = await api<Page>(`${endpoint}?${params}`, 'GET', undefined, controller.signal);
         if (controller.signal.aborted) return;
@@ -111,8 +115,8 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
     const changed = () => {void refresh();}, timer = window.setInterval(changed, 10_000);
     for (const event of ['focus', 'online', 'appeal-discussion-changed']) window.addEventListener(event, changed);
     return () => {controller.abort(); window.clearInterval(timer); for (const event of ['focus', 'online', 'appeal-discussion-changed']) window.removeEventListener(event, changed);};
-  }, [page, status, archived, query, revision, endpoint, refreshKey, categoryFilter, operatorFilter, deadlineFilter, source, sharedOnly]);
-  useEffect(() => {setPage(1); setSearch(''); setQuery(''); setCategoryFilter(''); setOperatorFilter(''); setDeadlineFilter('any'); setFilterOptions(null); setShowStatistics(false); setSource('all');}, [endpoint]);
+  }, [page, status, archived, query, revision, endpoint, refreshKey, categoryFilter, operatorFilter, deadlineFilter, quickFilter, source, sharedOnly, readOnly]);
+  useEffect(() => {setPage(1); setSearch(''); setQuery(''); setCategoryFilter(''); setOperatorFilter(''); setDeadlineFilter('any'); setQuickFilter(''); setFilterOptions(null); setShowStatistics(false); setSource('all');}, [endpoint]);
   useEffect(() => {
     const refresh = () => {setRevision(value => value + 1);};
     window.addEventListener('refresh-appeals', refresh);
@@ -242,7 +246,7 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
     </dl>
   </section> : null;
   const operatorList = data?.can_execute === true;
-  const filterCount = [status, categoryFilter, operatorFilter, deadlineFilter !== 'any', source !== 'all'].filter(Boolean).length;
+  const filterCount = [status, categoryFilter, operatorFilter, quickFilter, deadlineFilter !== 'any', source !== 'all'].filter(Boolean).length;
   const canCreateTask = organization && !readOnly && data?.can_manage === true;
   const manageTask = !!detail && !readOnly && detail.can_manage !== false && !detail.can_execute;
   const canDiscussWithInspector = !sharedOnly && !!detail?.submitted_by_inspector_name && !detail.can_execute && (readOnly || manageTask);
@@ -423,7 +427,7 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
           {search && <button type="button" aria-label="Очистить поиск" onClick={() => {setSearch(''); setQuery(''); setPage(1);}}><X size={18}/></button>}
         </form>
         <div className="appeal-list-tools">
-        <button className="appeal-list-refresh" type="button" aria-label="Сбросить фильтры" title="Сбросить фильтры" disabled={!filterCount && !search} onClick={() => {setStatus(''); setCategoryFilter(''); setOperatorFilter(''); setDeadlineFilter('any'); setSource('all'); setSearch(''); setQuery(''); setPage(1);}}><FilterX size={17} aria-hidden="true"/></button>
+        <button className="appeal-list-refresh" type="button" aria-label="Сбросить фильтры" title="Сбросить фильтры" disabled={!filterCount && !search} onClick={() => {setStatus(''); setCategoryFilter(''); setOperatorFilter(''); setDeadlineFilter('any'); setQuickFilter(''); setSource('all'); setSearch(''); setQuery(''); setPage(1);}}><FilterX size={17} aria-hidden="true"/></button>
           <button className="appeal-list-refresh" type="button" disabled={busy} aria-label="Обновить обращения" title="Обновить обращения" onClick={() => setRevision(value => value + 1)}><RefreshCw size={17} aria-hidden="true"/></button>
           <span className="appeal-total hint">{data ? appealCount(data.total) : 'Загружаем…'}</span>
         </div>
@@ -435,8 +439,14 @@ export default function OwnerAppeals({organization = false, endpoint: customEndp
         {!readOnly && !operatorList && <label>Исполнитель<select value={operatorFilter} onChange={event => {setOperatorFilter(event.target.value); setPage(1);}}><option value="">Все исполнители</option>{filterOptions?.operators.map(o => <option key={o.value} value={o.value}>{o.name}</option>)}</select></label>}
         {!readOnly && <label>Срок исполнения<select value={deadlineFilter} onChange={event => {setDeadlineFilter(event.target.value); setPage(1);}}><option value="any">Любой срок</option><option value="none">Не установлен</option><option value="overdue">Просрочено</option><option value="today">Сегодня</option><option value="week">Ближайшие 7 дней</option></select></label>}
       </div>
+      {readOnly && !sharedOnly && <div className="appeal-quick-filters" role="group" aria-label="Быстрые фильтры обращений">
+        {(Object.keys(quickChoices) as QuickFilter[]).map(choice => <button key={choice} type="button"
+          aria-pressed={quickFilter === choice} onClick={() => {setQuickFilter(current => current === choice ? '' : choice); setPage(1);}}>
+          {quickChoices[choice]} <span className="appeal-folder-count">{data?.quick_counts?.[choice] ?? '…'}</span>
+        </button>)}
+      </div>}
       <div className={'appeal-list-columns' + (operatorList ? ' appeal-operator-row' : '')} aria-hidden="true"><span>Обращение</span><span>Вид работ</span><span>{readOnly ? 'Срок задачи' : 'Срок исполнения'}</span>{!operatorList && <span>{readOnly ? 'Кому передано' : 'Исполнитель'}</span>}<span>Состояние</span><span/></div>
-      {!data ? !error && <p className="loading">Загружаем обращения…</p> : !data.items.length ? <div className="panel empty"><Inbox size={32}/><h3>{query ? 'Ничего не найдено' : sharedOnly ? 'Пересланных задач пока нет' : 'Обращений пока нет'}</h3>{!sharedOnly && <p>{query ? 'Попробуйте другие слова, адрес, номер или дату.' : 'Новые анкеты жителей появятся здесь.'}</p>}</div> : <div className="owner-appeal-list">{data.items.map(item => <button className={'panel owner-appeal-card owner-appeal-card-open' + (operatorList ? ' appeal-operator-row' : '') + (selectedTasks.includes(item.id) ? ' is-selected' : '')} key={item.id} id={'appeal-row-' + item.id}
+      {!data ? !error && <p className="loading">Загружаем обращения…</p> : !data.items.length ? <div className="panel empty"><Inbox size={32}/><h3>{query || quickFilter ? 'Ничего не найдено' : sharedOnly ? 'Пересланных задач пока нет' : 'Обращений пока нет'}</h3>{!sharedOnly && <p>{quickFilter ? 'Снимите быстрый фильтр, чтобы вернуться к списку.' : query ? 'Попробуйте другие слова, адрес, номер или дату.' : 'Новые анкеты жителей появятся здесь.'}</p>}</div> : <div className="owner-appeal-list">{data.items.map(item => <button className={'panel owner-appeal-card owner-appeal-card-open' + (operatorList ? ' appeal-operator-row' : '') + (selectedTasks.includes(item.id) ? ' is-selected' : '')} key={item.id} id={'appeal-row-' + item.id}
         aria-pressed={item.can_share && selectedTasks.length ? selectedTasks.includes(item.id) : undefined}
         aria-haspopup={item.can_share ? 'menu' : undefined}
         onContextMenu={item.can_share ? event => {

@@ -8,22 +8,42 @@ import './daily-reports.css';
 export default function Contracts() {
   const {meta,refresh,notify}=useApp();
   const [setup,setSetup]=useState<Setup|null>(null);
-  const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[error,setError]=useState('');
+  const [savedSetup,setSavedSetup]=useState<Setup|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
   useEffect(()=>{
     const request=new AbortController();
-    api<Setup>('/daily-reports/settings','GET',undefined,request.signal).then(setSetup).catch(e=>{if(!request.signal.aborted)setError(e.message);});
+    api<Setup>('/daily-reports/settings','GET',undefined,request.signal).then(value => {setSetup(value); setSavedSetup(value);}).catch(e=>{if(!request.signal.aborted)setError(e.message);});
     return ()=>request.abort();
   },[]);
   async function save(){
     setBusy(true);setError('');
     try {
-      setSetup(await api<Setup>('/daily-reports/settings','PUT',setup));
-      setDirty(false);await refresh();notify('Контракты сохранены');
+      const value = await api<Setup>('/daily-reports/settings','PUT',setup);
+      setSetup(value);
+      setSavedSetup(value);
+      notify('Контракты сохранены');
+      await refresh();
     } catch(e){setError((e as Error).message);} finally{setBusy(false);}
   }
-  if(!setup)return error?<ErrorBox error={error}/>:<p>Загрузка контрактов…</p>;
+  if(!setup || !savedSetup)return error?<ErrorBox error={error}/>:<p>Загрузка контрактов…</p>;
   const {config}=setup;
-  function change(config:Config){setSetup(current=>current && {...current,config});setDirty(true);}
+  const savedConfig = savedSetup.config;
+  const changedContracts = [...new Set([...config.contracts, ...savedConfig.contracts].map(contract => contract.id))]
+    .filter(id => {
+      const current = config.contracts.find(contract => contract.id === id);
+      const saved = savedConfig.contracts.find(contract => contract.id === id);
+      const areas = config.areas.filter(area => area.contract_id === id);
+      const savedAreas = savedConfig.areas.filter(area => area.contract_id === id);
+      return JSON.stringify([current, areas]) !== JSON.stringify([saved, savedAreas]);
+    });
+  const changedId = changedContracts[0];
+  const changedNumber = (config.contracts.find(contract => contract.id === changedId)
+    ?? savedConfig.contracts.find(contract => contract.id === changedId))?.number;
+  const onlyTerritories = JSON.stringify(config.contracts) === JSON.stringify(savedConfig.contracts);
+  const changesLabel = changedContracts.length === 1 && changedNumber
+    ? `${onlyTerritories ? 'Изменены территории контракта' : 'Изменения в контракте'} ${changedNumber}`
+    : 'Есть несохранённые изменения в контрактах';
+  function change(config:Config){setSetup(current=>current && {...current,config});}
   const districts=meta.districts.filter(d=>d.active||config.areas.some(a=>a.district_ids.includes(d.id)));
   function districtSelection(areaId:string,ids:number[]) {
     const name=ids.map(id=>meta.districts.find(d=>d.id===id)?.name).filter(Boolean).join(', ')||'Микрорайоны не выбраны';
@@ -37,7 +57,7 @@ export default function Contracts() {
       areas:config.areas.filter(area=>!removed.has(area.id)),
       works:config.works.map(work=>({...work,assignments:work.assignments.filter(a=>!removed.has(a.area_id))}))});
   }
-  return <div className="daily-reports"><header className="page-header"><h1>Контракты</h1></header><ErrorBox error={error}/><fieldset className="daily-setup" disabled={busy}>
+  return <div className="daily-reports"><header className="page-header"><h1>Контракты</h1></header><fieldset className="daily-setup" disabled={busy}>
     <section className="panel"><div className="section-title"><h2>Контракты и микрорайоны</h2><button type="button" onClick={()=>change({...config,contracts:[...config.contracts,{id:crypto.randomUUID(),number:'Новый контракт',prefix:'',next_number:1}]})}><Plus size={16}/>Добавить контракт</button></div>
       <p className="hint">После сохранения фотографии изменённых микрорайонов автоматически переместятся на Яндекс Диске. Перенос выполняется в фоне.</p>
       {config.contracts.map(contract=><div className="daily-contract-setup" key={contract.id}>
@@ -53,5 +73,14 @@ export default function Contracts() {
         <div className="daily-inline"><button type="button" onClick={()=>change({...config,areas:[...config.areas,{id:crypto.randomUUID(),contract_id:contract.id,name:'Микрорайоны не выбраны',district_ids:[]}]})}><Plus size={14}/>Выбрать микрорайоны</button>
           <button className="text-button" type="button" onClick={()=>removeContract(contract.id,contract.number)}><Trash2 size={14}/>Удалить контракт</button></div>
       </div>)}<p className="hint">Несколько микрорайонов можно объединить одной строкой отчёта или разделить на группы с собственными объёмами. Названия берутся из справочника. Письма нумеруются при утверждении.</p></section>
-    <button className="primary" disabled={!dirty} onClick={()=>void save()}>Сохранить контракты</button></fieldset></div>;
+    {changedContracts.length > 0 && <div className="daily-bottom-bar contract-save-bar">
+      <span role="status">{changesLabel}</span>
+      <div className="daily-inline">
+        <button type="button" className="primary" onClick={()=>void save()}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+        <button type="button" onClick={() => {setSetup(savedSetup); setError('');}}>Отменить</button>
+      </div>
+      {error && <ErrorBox error={error}/>}
+    </div>}
+    {!changedContracts.length && <ErrorBox error={error}/>}
+    </fieldset></div>;
 }

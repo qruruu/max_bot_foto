@@ -93,7 +93,9 @@ def test_reports_use_real_tasks_scope_dates_and_late_results(workflow):
         late = db.scalar(select(AppealTask).where(AppealTask.appeal_id == own[1]))
         late.due_date = today() - timedelta(days=1)
         # Boundary: an older complaint is not part of this created-date cohort.
-        db.get(CitizenAppeal, own[2]).created_at = now() - timedelta(days=60)
+        today_appeal = db.get(CitizenAppeal, own[2])
+        today_appeal.created_at = now() - timedelta(days=60)
+        today_appeal.inspector_due_date = today()
         db.commit()
     params = {'start': (today() - timedelta(days=29)).isoformat(), 'end': today().isoformat()}
     result = owner.get(base + '/statistics', params=params)
@@ -117,6 +119,13 @@ def test_reports_use_real_tasks_scope_dates_and_late_results(workflow):
     inspection_list = inspectors[0].get(checked, params={'deadline': 'overdue'}).json()
     assert inspection_list['total'] == 3
     assert all(item['task'] is None and 'operator_name' not in item for item in inspection_list['items'])
+    for quick, expected in {"result": own[0], "overdue": own[1], "today": own[2]}.items():
+        result = inspectors[0].get(checked, params={"quick": quick})
+        assert result.status_code == 200, result.text
+        assert result.json()["quick_counts"] == {"result": 1, "overdue": 1, "today": 1}
+        assert result.json()["total"] == 1
+        assert [item["id"] for item in result.json()["items"]] == [expected]
+    assert inspectors[1].get(checked, params={"quick": "overdue"}).status_code == 404
     assert 'private-phone' not in json.dumps(stats) and 'owner_note' not in json.dumps(stats)
     assert owner.get(base + '/statistics', params={**params, 'start': '2030-01-01'}).status_code == 422
     empty = owner.get(base + '/statistics', params={**params, 'category': 'MISSING'}).json()
