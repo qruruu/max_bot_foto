@@ -50,7 +50,7 @@ export default function PhotoMap() {
     <div ref={mapStart} className="photo-map-entry">
       <PhotoMapPanel endpoint="/photos/map" filterQuery={filterQuery} apiKey={meta.yandex_maps_api_key}
         revision={revision} timezone={meta.timezone} photoHref={photoHref}
-        openPhoto={id => navigate(photoPath(id))} previewMarkers={owner && previewMarkers} batch={filters.status === 'SPAM' ? undefined : batch}
+        previewInViewer openPhoto={id => navigate(photoPath(id))} previewMarkers={owner && previewMarkers} batch={filters.status === 'SPAM' ? undefined : batch}
         listAction={<Link className="button" to={(filters.status === 'SPAM' ? '/spam?' : '/photos?') + listQuery}><Camera size={16}/>Списком</Link>}>
         <p className="hint">Если дата снимка не определена, фильтр по дате фотографии использует дату получения. Часовой пояс: {meta.timezone}.</p>
       </PhotoMapPanel>

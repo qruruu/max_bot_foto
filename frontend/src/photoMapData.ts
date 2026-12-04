@@ -27,19 +27,24 @@ export function mapPreviewUrl(endpoint: string, id: number) {
   return apiUrl(endpoint.replace(/\/map$/, '/' + id + '/preview'));
 }
 
-export function previewMarkerProperties(photo: MapPhoto, preview: string, href: string, timezone: string) {
+export function previewMarkerProperties(photo: MapPhoto, preview: string, href: string, timezone: string, previewInViewer = false) {
   const escape = escapeMapLabel;
   const label = 'Фото №' + photo.id;
   const captured = photo.photo_date ? dateLabel(photo.photo_date) + ' ' + (photo.photo_time || '') : 'Дата снимка не определена';
   const received = new Date(photo.received_at).toLocaleString('ru-RU', {timeZone: timezone});
+  const previewLink = previewInViewer && preview;
   const image = preview ? `<img class="map-photo-preview" src="${escape(preview)}" alt="${label}"/>` : '';
+  const thumbnail = previewLink ? `<a href="${escape(href)}" data-map-preview-id="${photo.id}">${image}</a>` : image;
+  const action = previewLink
+    ? `<a href="${escape(href)}" data-map-preview-id="${photo.id}">Открыть фотографию →</a> <a href="${escape(href)}">Карточка</a>`
+    : `<a href="${escape(href)}">${previewInViewer ? 'Открыть карточку' : 'Открыть фотографию'} →</a>`;
   return {
     photoLabel: label,
     photoPreviewUrl: preview,
     hintContent: escape(label + (photo.chat_name ? ' · ' + photo.chat_name : '')),
     clusterCaption: escape(label + ' · ' + captured),
     balloonContentHeader: label,
-    balloonContentBody: `<div class="map-photo-balloon">${image}<strong>${escape(photo.chat_name || '')}</strong><div>${escape(captured)}</div><div>Получено ${escape(received)}</div><div>${escape(photo.work_type_name || 'Вид работы не определён')}</div><div>${escape(photo.status ? statusNames[photo.status] || photo.status : '')}</div><a href="${escape(href)}">Открыть фотографию →</a></div>`,
+    balloonContentBody: `<div class="map-photo-balloon">${thumbnail}<strong>${escape(photo.chat_name || '')}</strong><div>${escape(captured)}</div><div>Получено ${escape(received)}</div><div>${escape(photo.work_type_name || 'Вид работы не определён')}</div><div>${escape(photo.status ? statusNames[photo.status] || photo.status : '')}</div>${action}</div>`,
   };
 }
 

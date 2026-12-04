@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 import { Camera, Check, LocateFixed } from 'lucide-react';
 import { dateLabel } from './api';
 import { loadPhotoMap, mapPreviewUrl, previewMarkerProperties, viewportBounds, type MapPage, type MapPhoto } from './photoMapData';
+import PhotoViewer from './PhotoViewer';
 import { createPhotoMarkerLayout } from './photoMapMarker';
 import { loadYandexMaps, type MapFeature, type YMap, type YMapEvent, type YObjectManager } from './yandexMaps';
 import type { PhotoBatchActions } from './PhotoBatchActions';
@@ -27,6 +28,7 @@ type Props = {
   children?: ReactNode;
   active?: boolean;
   previewMarkers?: boolean;
+  previewInViewer?: boolean;
   batch?: PhotoBatchActions;
   localPhotos?: MapPhoto[];
 };
@@ -36,7 +38,7 @@ function feature(photo: MapPhoto): MapFeature {
 }
 
 export default function PhotoMapPanel({
-  endpoint, filterQuery, apiKey, revision, timezone, photoHref, openPhoto, listAction, children, active = true, previewMarkers = false, batch, localPhotos,
+  endpoint, filterQuery, apiKey, revision, timezone, photoHref, openPhoto, listAction, children, active = true, previewMarkers = false, previewInViewer = false, batch, localPhotos,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const cards = useRef<HTMLDivElement>(null);
@@ -67,6 +69,16 @@ export default function PhotoMapPanel({
   }, [localPhotos, bounds]);
   const page = localPage ?? (data?.request === request ? data.page : undefined);
   const photos = page?.items;
+  const [gallery, setGallery] = useState<{photos: {url: string; label: string}[]; index: number}>();
+  function openPreview(id: number) {
+    const available = (photos ?? []).filter(photo => photo.preview_url);
+    const index = available.findIndex(photo => photo.id === id);
+    if (index < 0) return false;
+    setGallery({index, photos: available.map(photo => ({
+      url: mapPreviewUrl(endpoint, photo.id), label: 'Фото №' + photo.id,
+    }))});
+    return true;
+  }
   const previewUrls = useMemo(() => localPhotos ? (photos ?? []).flatMap(photo => photo.preview_url ? [photo.preview_url] : []) : [], [localPhotos, photos]);
   const previews = useSequentialPreviews(previewUrls);
   const selection = selected?.scope === selectionScope ? photos?.find(photo => photo.id === selected.id) : undefined;
@@ -205,11 +217,11 @@ export default function PhotoMapPanel({
     if (mapPhotos?.length) view.points.add({type: 'FeatureCollection', features: mapPhotos.map(photo => {
       const point = feature(photo);
       if (previewPhotoHref) point.properties = previewMarkerProperties(photo,
-        photo.preview_url ? mapPreviewUrl(endpoint, photo.id) : '', previewPhotoHref(photo.id), timezone);
+        photo.preview_url ? mapPreviewUrl(endpoint, photo.id) : '', previewPhotoHref(photo.id), timezone, previewInViewer);
       return point;
     })});
     cards.current?.scrollTo?.({top: 0});
-  }, [view, mapPhotos, endpoint, previewPhotoHref, timezone]);
+  }, [view, mapPhotos, endpoint, previewPhotoHref, timezone, previewInViewer]);
   function fitPhotos() {
     if (!view || !localPhotos?.length) return;
     if (localPhotos.every(photo => photo.latitude === localPhotos[0].latitude && photo.longitude === localPhotos[0].longitude)) {
@@ -247,6 +259,8 @@ export default function PhotoMapPanel({
     }}>Далее</button>
   </div>;
   return <section className="panel photo-map-panel">
+    {gallery && <PhotoViewer photos={gallery.photos} index={gallery.index}
+      change={index => setGallery(current => current && {...current, index})} close={() => setGallery(undefined)}/>}
     <div className="photo-map-toolbar">
       <strong aria-live="polite">{page ? 'На карте: ' + page.items.length : 'Фотографии на карте'}</strong>
       <div className="photo-map-actions">
@@ -277,7 +291,11 @@ export default function PhotoMapPanel({
                 batch.setMenu({photo, x: bounds.left + 12, y: bounds.top + 12, row: event.currentTarget});
               } : undefined} aria-pressed={batch?.selecting ? batch.ids.has(photo.id) : selection?.id === photo.id}
               disabled={batch?.selecting && !batch.canToggle(photo)}
-              onClick={() => batch?.selecting ? batch.toggle(photo) : setSelected({scope: selectionScope, id: photo.id, fromMap: false})}>
+              onClick={() => {
+                if (batch?.selecting) {batch.toggle(photo); return;}
+                setSelected({scope: selectionScope, id: photo.id, fromMap: false});
+                if (previewInViewer) openPreview(photo.id);
+              }}>
               <span className="photo-map-card-image">
                 <Camera size={22} aria-hidden="true"/>
                 {preview && <img src={preview} alt="" loading="lazy" decoding="async" onError={event => {event.currentTarget.hidden = true;}}/>}
@@ -290,12 +308,22 @@ export default function PhotoMapPanel({
             {!batch?.selecting && selection?.id === photo.id &&
               (localPhotos && openPhoto
                 ? <button className="text-button photo-map-open-photo" type="button" onClick={() => openPhoto(photo.id)}>Открыть фото</button>
-                : <a href={photoHref(photo.id)} onClick={event => followPhoto(event, photo.id)}>Открыть фото</a>)}
+                : previewInViewer
+                  ? <a href={photoHref(photo.id)} onClick={event => followPhoto(event, photo.id)}>Открыть карточку</a>
+                  : <a href={photoHref(photo.id)} onClick={event => followPhoto(event, photo.id)}>Открыть фото</a>)}
           </article>;})}
         </div>
         {paging}
       </aside>}
-      <div className="photo-map-canvas" ref={container} tabIndex={batch ? -1 : undefined} aria-label="Карта мест съёмки фотографий"/>
+      <div className="photo-map-canvas" ref={container} tabIndex={batch ? -1 : undefined} aria-label="Карта мест съёмки фотографий"
+        onClickCapture={previewInViewer ? event => {
+          if (!(event.target instanceof Element) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          const link = event.target.closest<HTMLElement>('[data-map-preview-id]');
+          if (link && openPreview(Number(link.dataset.mapPreviewId))) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        } : undefined}/>
     </div>
     {previewMarkers && !batch?.selecting && !unavailable && paging}
     {children}
