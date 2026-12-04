@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, field_validator
-from sqlalchemy import String, cast, literal, or_, select
+from sqlalchemy import String, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -137,6 +137,28 @@ def queue_contract_moves(db, before, after, version):
     db.execute(insert(Job).from_select(
         ["kind", "object_id", "dedupe_key", "status", "attempts"], jobs
     ).on_conflict_do_nothing(index_elements=[Job.dedupe_key]))
+
+
+def queue_vacated_folder(db, photo_id, source, target):
+    folder = str(PurePosixPath(source).parent)
+    if folder == str(PurePosixPath(target).parent):
+        return
+    plan_id = db.scalar(select(Audit.id).where(
+        Audit.photo_id == photo_id,
+        Audit.action.in_(["STORAGE_TRANSFER_PLANNED", "TRAINING_RELOCATION_PLANNED"]),
+        Audit.old_value["path"].as_string() == source,
+    ).order_by(Audit.id.desc()).limit(1))
+    if plan_id is None:
+        raise RuntimeError("MISSING_STORAGE_TRANSFER_PLAN")
+    key = "vacated-folder:" + hashlib.sha256(folder.encode()).hexdigest()
+    job = insert(Job).values(kind="PRUNE_FOLDER", object_id=plan_id, dedupe_key=key,
+                             status="PENDING", attempts=0)
+    db.execute(job.on_conflict_do_update(
+        index_elements=[Job.dedupe_key],
+        set_={"object_id": plan_id, "status": "PENDING", "attempts": 0,
+              "last_error": None, "next_run_at": func.now()},
+        where=Job.status != "PENDING",
+    ))
 
 
 def photo_destination(db, photo):

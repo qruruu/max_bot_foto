@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.catalog import ACCEPTED_STATUSES, IMAGE_EXTENSIONS, REJECTED_STATUSES, Status
 from app.config import settings
 from app.db import engine
-from app.disk_folders import known_photo_roots, photo_destination
+from app.disk_folders import known_photo_roots, photo_destination, queue_vacated_folder
 from app.domain import audit, bot_reply, enqueue, now, reassess
 from app.integrations import DownloadRejected, MaxClient, OriginalMissing, YandexDisk
 from app.media import InvalidImage, digest_file, inspect_image, media_path, write_preview
@@ -124,7 +124,7 @@ def transfer_target(db: Session, photo: Photo, desired: str) -> str:
     return desired
 
 
-def transfer_original(db: Session, photo: Photo, disk: YandexDisk, target: str):
+def transfer_original(db: Session, photo: Photo, disk: YandexDisk, target: str, *, prune_source=False):
     original = media_path(photo.id)
 
     def upload_original():
@@ -145,26 +145,29 @@ def transfer_original(db: Session, photo: Photo, disk: YandexDisk, target: str):
             raise OriginalMissing("ORIGINAL_MISSING")
     else:
         upload_original()
+    if prune_source and photo.yandex_disk_path:
+        queue_vacated_folder(db, photo.id, photo.yandex_disk_path, target)
     photo.yandex_disk_path = target
     photo.stored_filename = target.rsplit("/", 1)[-1]
     db.commit()
 
 
-def synchronize(db: Session, photo: Photo, disk: YandexDisk):
+def synchronize(db: Session, photo: Photo, disk: YandexDisk, *, prune_source=False):
     with storage_lock():
-        _synchronize(db, photo, disk)
+        _synchronize(db, photo, disk, prune_source=prune_source)
 
 
-def _synchronize(db: Session, photo: Photo, disk: YandexDisk):
+def _synchronize(db: Session, photo: Photo, disk: YandexDisk, *, prune_source=False):
     if photo.preview_removed_at is not None:
         return
     if photo.cohort == "production" and not photo.is_spam:
         db.execute(text("SELECT pg_advisory_xact_lock_shared(7021, 1)"))
     desired = photo_destination(db, photo)
     target = transfer_target(db, photo, desired)
-    transfer_original(db, photo, disk, target)
+    transfer_original(db, photo, disk, target, prune_source=prune_source)
     if target != desired:
-        transfer_original(db, photo, disk, transfer_target(db, photo, desired))
+        target = transfer_target(db, photo, desired)
+        transfer_original(db, photo, disk, target, prune_source=prune_source)
     photo.storage_status = "SYNCED"
     photo.processing_error = None
     photo.version += 1
@@ -374,7 +377,7 @@ def move_contract_original(photo_id):
                 or photo.cohort != "production" or not photo.sha256 or not photo.yandex_disk_path):
             return
         if photo.yandex_disk_path != photo_destination(db, photo):
-            synchronize(db, photo, YandexDisk())
+            synchronize(db, photo, YandexDisk(), prune_source=True)
 
 
 def sync_photo(photo_id: int, job_id: int | None = None):

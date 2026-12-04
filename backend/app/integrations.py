@@ -351,14 +351,18 @@ class YandexDisk:
         )
         if str(PurePosixPath(path)) != path or ".." in PurePosixPath(path).parts or not eligible:
             raise ValueError("PHOTO_FOLDER_NOT_ALLOWED")
-        if self.folder_items(path) != []:
-            return  # A missing directory or any remaining file/subdirectory is never deleted.
+        items = self.folder_items(path)
+        if items is None:
+            return True
+        if items:
+            return False
         response = self.request("DELETE", "/resources", params={"path": path, "permanently": "false"})
         if response.status_code == 404:
-            return
+            return True
         self.wait_operation(response)
         if self.metadata(path) is not None:
             raise RuntimeError("YANDEX_DELETE_NOT_READY")
+        return True
 
     def trash_exchange_file(self, path: str, digest: str):
         if not self.matches(path, digest):

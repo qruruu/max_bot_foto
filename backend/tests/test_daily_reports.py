@@ -424,6 +424,25 @@ def test_contract_changes_move_existing_originals_automatically(admin, db, monke
     config["contracts"][0]["number"] = "61"
     save([photo_id])
     assert "/Контракт 61/" in photos[0].yandex_disk_path
+    from app.exchange_housekeeping import prune_vacated_folder
+    from app.models import Audit
+    from pathlib import PurePosixPath
+    plans = db.scalars(select(Job.object_id).where(Job.kind == "PRUNE_FOLDER")).all()
+    plan = next(db.get(Audit, pid) for pid in plans if "/Контракт 60/" in db.get(Audit, pid).old_value["path"])
+    source = PurePosixPath(plan.old_value["path"])
+    checked = []
+    class CleanupDisk:
+        def trash_empty_photo_folder(self, folder):
+            checked.append(folder)
+            return folder != keep
+    monkeypatch.setattr("app.exchange_housekeeping.YandexDisk", lambda **kwargs: CleanupDisk())
+    keep = str(source.parents[1])
+    prune_vacated_folder(plan.id)
+    assert checked == [str(source.parent), keep]
+    keep = None
+    checked.clear()
+    prune_vacated_folder(plan.id)
+    assert checked == list(map(str, source.parents[:3]))
     config["contracts"][0]["next_number"] = 2
     save([])
     config["contracts"], config["areas"] = [], []

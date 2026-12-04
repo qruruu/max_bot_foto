@@ -47,7 +47,7 @@ def run_once(kinds: list[str] | None = None) -> bool:
                     Job.status.in_(["PENDING", "RUNNING"]),
                     Job.next_run_at <= now(),
                     Job.kind.not_in(["PUBLISH", "EXCHANGE_GC"]),
-                    Job.kind.in_(kinds) if kinds else Job.kind.not_in(["TRAIN", "ARCHIVE_ORGANIZE", "CONTRACT_MOVE"]),
+                    Job.kind.in_(kinds) if kinds else Job.kind.not_in(["TRAIN", "ARCHIVE_ORGANIZE", "CONTRACT_MOVE", "PRUNE_FOLDER"]),
                 )
                 .order_by(Job.next_run_at, Job.id)
                 .limit(30)
@@ -70,6 +70,10 @@ def run_once(kinds: list[str] | None = None) -> bool:
                 try:
                     if kind == "BATCH":
                         process_batch(object_id)
+                    elif kind == "PRUNE_FOLDER":
+                        from app.exchange_housekeeping import prune_vacated_folder
+
+                        prune_vacated_folder(object_id)
                     elif kind == "CONTRACT_MOVE":
                         from app.processing import move_contract_original
 
@@ -95,7 +99,7 @@ def run_once(kinds: list[str] | None = None) -> bool:
                     else:
                         raise ValueError("UNKNOWN_JOB_KIND")
                     with Session(engine()) as db:
-                        job = db.get(Job, job_id)
+                        job = db.get(Job, job_id, with_for_update=True)
                         if job.status == "RUNNING":
                             job.status, job.last_error = "DONE", None
                         db.commit()
@@ -103,14 +107,14 @@ def run_once(kinds: list[str] | None = None) -> bool:
                     # sync_photo already persisted BLOCKED under its photo lock. Do not overwrite
                     # a manual retry that might have been requested after that lock was released.
                     with Session(engine()) as db:
-                        job = db.get(Job, job_id)
+                        job = db.get(Job, job_id, with_for_update=True)
                         if job.status == "RUNNING":
                             job.status, job.last_error = "BLOCKED", "ORIGINAL_MISSING"
                             db.commit()
                     log.warning("job=%s kind=%s error=ORIGINAL_MISSING (paused)", job_id, kind)
                 except Exception as exc:
                     with Session(engine()) as db:
-                        job = db.get(Job, job_id)
+                        job = db.get(Job, job_id, with_for_update=True)
                         if job.status != "RUNNING":
                             return True
                         job.status, job.last_error = "PENDING", error_code(exc)

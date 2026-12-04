@@ -140,7 +140,7 @@ def permission_catalog():
 
 
 def job_permission(kind):
-    if kind in {"PUBLISH", "EXCHANGE_GC", "ARCHIVE_ORGANIZE"}:
+    if kind in {"PUBLISH", "EXCHANGE_GC", "ARCHIVE_ORGANIZE", "PRUNE_FOLDER"}:
         return Permission.EXCHANGE_MANAGE
     if kind == "CONTRACT_MOVE":
         return Permission.DAILY_REPORTS_CONFIGURE

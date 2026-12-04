@@ -12,13 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import engine
-from app.disk_folders import configured_disk_roots, current_disk_roots, known_photo_roots, photo_destination
+from app.disk_folders import configured_disk_roots, current_disk_roots, folder_sets, known_photo_roots, photo_destination
 from app.domain import audit, now, reassess
 from app.exchange import exchange_root
 from app.exchange_files import checked_files, register_existing
 from app.integrations import OriginalMissing, YandexDisk
 from app.legacy_exchange import recover_manifest
-from app.models import ExchangeFile, ExchangeState, Photo, Publication
+from app.models import Audit, ExchangeFile, ExchangeState, Photo, Publication
 from app.processing import error_code, photo_lock, storage_lock, synchronize, transfer_target
 
 ARCHIVE_JOB_KEY = "archive-organize:v4"
@@ -349,6 +349,27 @@ def retire_legacy_exchange(disk):
     legacy_parent = f"disk:/{cfg.exchange_folder}/legacy"
     if disk.folder_items(legacy_parent) == []:
         disk.trash_legacy_exchange_folder(legacy_parent, {})
+
+
+def prune_vacated_folder(plan_id):
+    with storage_lock(shared=False), Session(engine()) as db:
+        plan = db.get(Audit, plan_id)
+        if not plan or plan.action not in {"STORAGE_TRANSFER_PLANNED", "TRAINING_RELOCATION_PLANNED"}:
+            raise RuntimeError("INVALID_STORAGE_TRANSFER_PATH")
+        source = (plan.old_value or {}).get("path", "")
+        path = PurePosixPath(source)
+        if str(path) != source or ".." in path.parts:
+            raise RuntimeError("INVALID_STORAGE_TRANSFER_PATH")
+        for group in folder_sets(db):
+            for root_name in group.photo_roots():
+                root = PurePosixPath(f"disk:/{root_name}")
+                if root in path.parents:
+                    disk = YandexDisk(folder_config=group)
+                    for folder in path.parents:
+                        if folder == root or not disk.trash_empty_photo_folder(str(folder)):
+                            break
+                    return
+        raise RuntimeError("INVALID_STORAGE_TRANSFER_PATH")
 
 
 def prune_empty_photo_folders(disk):
