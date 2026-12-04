@@ -6,17 +6,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import engine
-from app.disk_folders import known_photo_roots, roots_for_photo
-from app.domain import audit, storage_path
+from app.disk_folders import known_photo_roots, photo_destination
+from app.domain import audit
 from app.media import media_path
-from app.models import Audit, District, Photo
+from app.models import Audit, Photo
 from app.processing import photo_lock
-from app.work_types import work_catalog
 
 
 def known_original_paths(db: Session, photo: Photo) -> set[str]:
-    district = db.get(District, photo.district_id) if photo.district_id else None
-    paths = {storage_path(photo, district.name if district else None, work_catalog(db), roots_for_photo(db, photo))}
+    paths = {photo_destination(db, photo)}
     if photo.yandex_disk_path:
         paths.add(photo.yandex_disk_path)
     # A process may have moved bytes successfully but died before committing the new path.

@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 from app.auth import AdminUser, Db
 from app.config import settings
 from app.db import engine
-from app.domain import audit
+from app.domain import audit, safe_component, storage_path
 from app.integrations import YandexDisk
-from app.models import Audit, DiskFolderSettings, ExchangeState
+from app.models import Audit, DailyReportingSettings, DiskFolderSettings, District, ExchangeState
 from app.schemas import StrictModel
+from app.work_types import work_catalog
 
 router = APIRouter(prefix="/api/storage-folders", tags=["storage"])
 OWNER_FILE = "_MAX_FOTO_OWNER.json"
@@ -95,6 +96,33 @@ def roots_for_photo(db, photo):
                     return group
         raise RuntimeError("INVALID_STORAGE_TRANSFER_PATH")
     return groups[-1]
+
+
+def contract_archive_folder(contracts, areas, district_id):
+    if not contracts:
+        return None
+    ids = {area["contract_id"] for area in areas if district_id in area["district_ids"]}
+    matches = [c for c in contracts if c["id"] in ids]
+    if not matches:
+        return "Без контракта"
+    if len(matches) > 1:
+        return "Несколько контрактов"
+    contract = matches[0]
+    name = safe_component(contract["number"], 100)
+    if sum(safe_component(c["number"], 100).casefold() == name.casefold() for c in contracts) > 1:
+        return f"Контракт {name} [{contract['id']}]"
+    return f"Контракт {name}"
+
+
+def photo_destination(db, photo):
+    district = db.get(District, photo.district_id) if photo.district_id else None
+    folder = None
+    if photo.cohort == "production" and not photo.is_spam:
+        config = db.execute(select(DailyReportingSettings.config["contracts"],
+                                   DailyReportingSettings.config["areas"]).where(DailyReportingSettings.id == 1)).first()
+        if config:
+            folder = contract_archive_folder(config[0] or [], config[1] or [], photo.district_id)
+    return storage_path(photo, district.name if district else None, work_catalog(db), roots_for_photo(db, photo), folder)
 
 
 class FolderChange(StrictModel):

@@ -12,15 +12,14 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import engine
-from app.disk_folders import configured_disk_roots, current_disk_roots, known_photo_roots, roots_for_photo
-from app.domain import audit, now, reassess, storage_path
+from app.disk_folders import configured_disk_roots, current_disk_roots, known_photo_roots, photo_destination
+from app.domain import audit, now, reassess
 from app.exchange import exchange_root
 from app.exchange_files import checked_files, register_existing
 from app.integrations import OriginalMissing, YandexDisk
 from app.legacy_exchange import recover_manifest
-from app.models import District, ExchangeFile, ExchangeState, Photo, Publication
+from app.models import ExchangeFile, ExchangeState, Photo, Publication
 from app.processing import error_code, photo_lock, storage_lock, synchronize, transfer_target
-from app.work_types import work_catalog
 
 ARCHIVE_JOB_KEY = "archive-organize:v4"
 log = logging.getLogger(__name__)
@@ -204,8 +203,7 @@ def organize_archive(disk=None):
                     or source.startswith(old_root + "ARM_EXCHANGE/")
                 ):
                     continue
-                district = db.get(District, photo.district_id) if photo.district_id else None
-                desired = storage_path(photo, district.name if district else None, work_catalog(db), roots_for_photo(db, photo))
+                desired = photo_destination(db, photo)
                 if (
                     source == desired
                     and photo.storage_status == "SYNCED"

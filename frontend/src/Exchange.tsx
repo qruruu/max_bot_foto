@@ -58,7 +58,7 @@ export default function Exchange() {
         <h2>Структура папок</h2>
         {user.role !== 'ADMIN_OPERATOR' && <dl><dt>Рабочие фотографии</dt><dd>{data.photo_root}</dd>
           <dt>Тестовые фотографии</dt><dd>{data.training_root}</dd><dt>Спам</dt><dd>{data.spam_root}</dd></dl>}
-        <p className="hint">Фотографии распределяются по дате и микрорайону.</p>
+        <p className="hint">Если настроены контракты, рабочие фотографии хранятся по контракту, затем по дате и микрорайону. Для территорий без привязки и с несколькими контрактами предусмотрены отдельные папки. Обновление структуры переносит уже сохранённые оригиналы.</p>
         <p>{data.organizing ? organizationStatus[data.organizing] || data.organizing : 'Обновление ещё не запускалось'}</p>
         <button disabled={busy || ['RUNNING', 'PENDING'].includes(data.organizing || '')} onClick={() => void organize()}>Обновить структуру папок</button>
       </section>
