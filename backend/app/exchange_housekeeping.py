@@ -12,7 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import engine
-from app.disk_folders import configured_disk_roots, current_disk_roots, folder_sets, known_photo_roots, photo_destination
+from app.disk_folders import (
+    configured_disk_roots,
+    current_disk_roots,
+    folder_sets,
+    known_photo_roots,
+    photo_destination,
+)
 from app.domain import audit, now, reassess
 from app.exchange import exchange_root
 from app.exchange_files import checked_files, register_existing
@@ -407,3 +413,43 @@ def prune_empty_archive_copies(disk):
             path = item.get("path", "")
             if item.get("type") == "dir" and pattern.fullmatch(path):
                 disk.trash_empty_photo_folder(path)  # Nonempty copies are always preserved.
+
+def prune_selected_disk_folders(organization_id, paths, *, apply=False):
+    """Inspect explicit paths without holding the storage lock during a bulk inventory."""
+    from app.models import Organization
+    from app.organization_context import organization_scope
+    from app.organization_registry import control_session, scope_for
+
+    with control_session() as control:
+        organization = control.get(Organization, organization_id)
+        if not organization or organization.status != "ACTIVE":
+            raise ValueError("Активная организация не найдена")
+        scope = scope_for(organization)
+    with organization_scope(scope):
+        with Session(engine()) as db:
+            groups = folder_sets(db)
+        candidates = []
+        for source in dict.fromkeys(paths):
+            path = PurePosixPath(source)
+            if str(path) != source or ".." in path.parts:
+                raise ValueError(f"Недопустимый путь: {source}")
+            for group in groups:
+                legacy_copy = re.fullmatch(rf"disk:/{re.escape(group.exchange_folder)}/legacy \([1-9]\d*\)", source)
+                if legacy_copy or any(PurePosixPath(f"disk:/{root}") in path.parents for root in group.photo_roots()):
+                    candidates.append((source, group))
+                    break
+            else:
+                raise ValueError(f"Путь должен относиться к архиву организации: {source}")
+        for path, group in sorted(candidates, key=lambda candidate: candidate[0].count("/"), reverse=True):
+            disk = YandexDisk(folder_config=group)
+            items = disk.folder_items(path)
+            if items is None:
+                yield path, "Уже отсутствует"
+            elif items:
+                yield path, "Есть содержимое"
+            elif not apply:
+                yield path, "Пустая папка"
+            else:
+                with storage_lock(shared=False):
+                    removed = disk.trash_empty_photo_folder(path)
+                yield path, "В корзине или уже отсутствует" if removed else "Есть содержимое"

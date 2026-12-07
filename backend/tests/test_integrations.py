@@ -192,7 +192,7 @@ def test_exchange_trash_checks_hash_and_uses_recoverable_delete(monkeypatch):
     assert route.calls.last.request.url.params["path"] == path
 
 
-@pytest.mark.parametrize("path", ["disk:/MAX_PHOTOS (1)", "disk:/MAX_PHOTOS_ARM_EXCHANGE (2)"])
+@pytest.mark.parametrize("path", ["disk:/MAX_PHOTOS (1)", "disk:/MAX_PHOTOS_ARM_EXCHANGE (2)", "disk:/MAX_PHOTOS_ARM_EXCHANGE/legacy (1)"])
 @pytest.mark.parametrize("empty", [True, False])
 @respx.mock
 def test_numbered_archive_copy_can_be_trashed_only_when_confirmed_empty(monkeypatch, path, empty):

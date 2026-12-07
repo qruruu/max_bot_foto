@@ -141,7 +141,9 @@ def queue_contract_moves(db, before, after, version):
 
 def queue_vacated_folder(db, photo_id, source, target):
     folder = str(PurePosixPath(source).parent)
-    if folder == str(PurePosixPath(target).parent):
+    if folder == str(PurePosixPath(target).parent) or not any(
+        PurePosixPath(f"disk:/{root}") in PurePosixPath(folder).parents for root in known_photo_roots(db)
+    ):
         return
     plan_id = db.scalar(select(Audit.id).where(
         Audit.photo_id == photo_id,

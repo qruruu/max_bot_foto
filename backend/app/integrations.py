@@ -338,7 +338,7 @@ class YandexDisk:
             raise RuntimeError("YANDEX_DELETE_NOT_READY")
 
     def trash_empty_photo_folder(self, path: str):
-        """Only empty photo descendants or numbered copies of our roots can go to trash."""
+        """Only empty photo descendants and known service folder copies can go to trash."""
         cfg = self.folder_config or settings()
         roots = (cfg.yandex_disk_root, cfg.training_folder, cfg.spam_folder)
         copy_pattern = (
@@ -346,9 +346,9 @@ class YandexDisk:
             + "|".join(re.escape(root) for root in (*roots, cfg.exchange_folder))
             + r") \([1-9]\d*\)"
         )
-        eligible = any(path.startswith(f"disk:/{root}/") for root in roots) or re.fullmatch(
-            copy_pattern, path
-        )
+        eligible = (any(path.startswith(f"disk:/{root}/") for root in roots)
+                    or re.fullmatch(copy_pattern, path)
+                    or re.fullmatch(rf"disk:/{re.escape(cfg.exchange_folder)}/legacy \([1-9]\d*\)", path))
         if str(PurePosixPath(path)) != path or ".." in PurePosixPath(path).parts or not eligible:
             raise ValueError("PHOTO_FOLDER_NOT_ALLOWED")
         items = self.folder_items(path)

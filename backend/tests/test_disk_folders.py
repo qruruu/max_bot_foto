@@ -23,7 +23,7 @@ from app.domain import audit, storage_path
 from app.exchange import exchange_root
 from app.integrations import OriginalMissing
 from app.media import media_path
-from app.models import Audit, DiskFolderSettings, ExchangeState, Photo
+from app.models import Audit, DiskFolderSettings, ExchangeState, Job, Photo
 from app.processing import _synchronize
 
 
@@ -193,6 +193,8 @@ def test_edits_and_spam_transitions_keep_old_photos_in_their_original_company_ar
         _synchronize(db,photo,disk)
         assert photo.yandex_disk_path.startswith('disk:/'+environment_roots().photo_root+'/')
         assert disk.files[photo.yandex_disk_path] == content
+        plans = db.scalars(select(Job.object_id).where(Job.kind == 'PRUNE_FOLDER')).all()
+        assert len(plans) == 2
 
 
 def test_new_uploads_use_the_new_company_folders(folders_api):

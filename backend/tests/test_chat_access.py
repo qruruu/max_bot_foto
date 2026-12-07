@@ -66,7 +66,7 @@ def access_api(monkeypatch):
     for model in (DailyReportingSettings, User, Chat, Photo, Audit, Job, Inbox, LoginSession, DiskFolderSettings, DayClosure, DayClosureChat, DayPhotoReview, ExchangeState):
         Table(model.__tablename__, metadata, *(
             Column(c.name, JSON(none_as_null=True) if isinstance(c.type, JSONB) else c.type,
-                   primary_key=c.primary_key)
+                   primary_key=c.primary_key, unique=c.unique)
             for c in model.__table__.columns
         ))
     Table("districts", metadata, Column("id", Photo.__table__.c.district_id.type, primary_key=True),

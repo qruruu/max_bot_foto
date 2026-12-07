@@ -38,7 +38,17 @@ def main():
     finish_import.add_argument("--training-root")
     finish_import.add_argument("--exchange-root")
     finish_import.add_argument("--spam-root")
+    cleanup = sub.add_parser("prune-empty-disk-folders", help="Проверить выбранные архивные папки на Яндекс Диске")
+    cleanup.add_argument("--organization", required=True, help="ID организации")
+    cleanup.add_argument("--apply", action="store_true", help="Переместить подтверждённые пустые папки в корзину")
+    cleanup.add_argument("paths", nargs="+", help="Полные пути disk:/…")
     args = parser.parse_args()
+    if args.command == "prune-empty-disk-folders":
+        from app.exchange_housekeeping import prune_selected_disk_folders
+
+        for path, state in prune_selected_disk_folders(args.organization, args.paths, apply=args.apply):
+            print(f"{state}: {path}")
+        return
     if args.command == "configure-daily-reports":
         from app.daily_report_presets import shashko_config
         from app.daily_report_schemas import ReportingSettingsInput
