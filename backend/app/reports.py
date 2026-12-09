@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.orm import Session
 
@@ -219,29 +220,48 @@ def literal(value):
     return value
 
 
+def export_period_label(filters: PhotoFilters) -> str:
+    start = max(filter(None, (filters.day, filters.review_day, filters.date_from)), default=None)
+    end = min(filter(None, (filters.day, filters.review_day, filters.date_to)), default=None)
+    if start and end:
+        if start > end:
+            return "Период отчёта: даты фильтров не пересекаются"
+        period = f"{start:%d.%m.%Y}" if start == end else f"{start:%d.%m.%Y} — {end:%d.%m.%Y}"
+    elif start:
+        period = f"с {start:%d.%m.%Y}"
+    elif end:
+        period = f"по {end:%d.%m.%Y}"
+    else:
+        period = "за всё время"
+    return f"Период отчёта: {period}"
+
+
 def export_excel(db: Session, filters: PhotoFilters, user=None) -> bytes:
     # Normal exports follow the work report. An explicit auxiliary status can
     # still export that separate archive through filtered()'s status exception.
     filters = filters.model_copy(update={"work_only": True})
     catalog = work_catalog(db)
     wb = Workbook(write_only=True)
+    period_label = export_period_label(filters)
 
     def sheet(name, columns, rows):
         ws = wb.create_sheet(name)
-        ws.freeze_panes = "A2"
+        ws.freeze_panes = "A3"
+        ws.column_dimensions["A"].width = len(period_label) + 3
+        period_cell = WriteOnlyCell(ws, value=period_label)
+        period_cell.font = Font(bold=True, color="164E47")
+        ws.append([period_cell])
         cells = []
         for label in columns:
             cell = WriteOnlyCell(ws, value=label)
             cell.font, cell.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="164E47")
             cells.append(cell)
         ws.append(cells)
-        count = 1
+        count = 2
         for row in rows:
             ws.append([literal(x) for x in row])
             count += 1
-        from openpyxl.utils import get_column_letter
-
-        ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{count}"
+        ws.auto_filter.ref = f"A2:{get_column_letter(len(columns))}{count}"
 
     districts = dict(db.execute(select(District.id, District.name)).all())
     operators = dict(db.execute(select(User.id, User.name)).all())

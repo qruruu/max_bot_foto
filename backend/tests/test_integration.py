@@ -360,9 +360,9 @@ def test_spam_archive_restore_reports_and_training(admin, db, monkeypatch):
     assert admin.get("/api/photos?status=SPAM").json()["total"] == 1
     assert collect_examples(db)[0] == []
     wb = load_workbook(BytesIO(admin.get("/api/export.xlsx").content))
-    assert wb["Все фото"].max_row == 1
+    assert wb["Все фото"].max_row == 2
     spam_wb = load_workbook(BytesIO(admin.get("/api/export.xlsx?status=SPAM").content))
-    assert spam_wb["Все фото"]["G2"].value == "Спам"
+    assert spam_wb["Все фото"]["G3"].value == "Спам"
     assert admin.get(f"/api/photos/{photo.id}").json()["work_type_name"] == "Спам"
     monkeypatch.setattr("app.processing.YandexDisk", lambda: disk)
     sync_photo(photo.id)
@@ -453,7 +453,7 @@ def test_shared_filters_reports_list_and_excel(admin, db):
         exported = admin.get("/api/export.xlsx?" + q)
         assert exported.status_code == 200, exported.text
         wb = load_workbook(BytesIO(exported.content), read_only=True)
-        assert len(list(wb["Все фото"].rows)) == expected + 1
+        assert len(list(wb["Все фото"].rows)) == expected + 2
         assert len(wb.sheetnames) == 6
     assert admin.get("/api/photos?date_from=2026-10-02&date_to=2026-10-01").status_code == 422
 
@@ -466,8 +466,8 @@ def test_excel_formula_injection(admin, db):
     xlsx = admin.get("/api/export.xlsx")
     assert xlsx.status_code == 200, xlsx.text
     wb = load_workbook(BytesIO(xlsx.content))
-    assert wb["Все фото"]["E2"].data_type == "s"
-    assert wb["Все фото"]["E2"].value.startswith("'=")
+    assert wb["Все фото"]["E3"].data_type == "s"
+    assert wb["Все фото"]["E3"].value.startswith("'=")
 
 
 def test_polygon_overlap_confirmation_and_regeo(admin, db):

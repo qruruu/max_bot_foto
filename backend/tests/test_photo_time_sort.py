@@ -63,7 +63,7 @@ def test_pages_next_return_position_and_excel_use_the_same_time_order(time_api,b
     assert returned['page'] == 3 and returned['focus_id'] == expected[7]
     assert [p['id'] for p in returned['items']] == expected[6:9]
     book = load_workbook(BytesIO(client.get('/api/export.xlsx?'+query).content))
-    assert [row[0] for row in list(book['Все фото'].values)[1:]] == expected
+    assert [row[0] for row in list(book['Все фото'].values)[2:]] == expected
 
 
 @pytest.mark.parametrize('order,expected', [('asc',[30,20,10,50]),('desc',[10,20,50,30])])
@@ -130,7 +130,7 @@ def test_operator_without_sort_permission_cannot_override_order_in_links(time_ap
     assert returned['page'] == 3 and returned['focus_id'] == ASC_PHOTO[7]
     assert [p['id'] for p in returned['items']] == ASC_PHOTO[6:9]
     book = load_workbook(BytesIO(client.get('/api/export.xlsx?'+query).content))
-    assert [row[0] for row in list(book['Все фото'].values)[1:]] == ASC_PHOTO
+    assert [row[0] for row in list(book['Все фото'].values)[2:]] == ASC_PHOTO
 
 
 def test_locked_sort_date_basis_agrees_across_list_reports_map_counts_and_export(time_api):
@@ -148,7 +148,7 @@ def test_locked_sort_date_basis_agrees_across_list_reports_map_counts_and_export
     assert {p['id'] for p in client.get('/api/photos/map?'+query).json()['items']} == set(expected)
     assert client.get('/api/photos/filter-counts?'+query).json()['work_type']['total'] == len(expected)
     book = load_workbook(BytesIO(client.get('/api/export.xlsx?'+query).content))
-    assert [row[0] for row in list(book['Все фото'].values)[1:]] == expected
+    assert [row[0] for row in list(book['Все фото'].values)[2:]] == expected
 
 
 def test_only_admin_can_enable_sorting_and_permissions_remain_opt_in(time_api):

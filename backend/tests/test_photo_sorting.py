@@ -54,8 +54,8 @@ def test_map_notifications_and_export_match_the_sorting_list(sorting_api, scope)
     response = client.get('/api/export.xlsx'+scope)
     assert response.status_code == 200
     book = load_workbook(BytesIO(response.content))
-    assert {row[0] for row in list(book['Все фото'].values)[1:]} == {10,50}
-    assert sum(row[1] for row in list(book['По чатам'].values)[1:]) == 2
+    assert {row[0] for row in list(book['Все фото'].values)[2:]} == {10,50}
+    assert sum(row[1] for row in list(book['По чатам'].values)[2:]) == 2
 
 
 def test_filter_counts_match_normal_sorting_and_keep_archived_alternatives_visible(sorting_api):
@@ -145,9 +145,9 @@ def test_explicit_auxiliary_status_does_not_restore_work_breakdowns(sorting_api,
         response = client.get('/api/export.xlsx', params={'status':status})
         assert response.status_code == 200
         book = load_workbook(BytesIO(response.content))
-        assert [row[0] for row in list(book['Все фото'].values)[1:]] == [id]
+        assert [row[0] for row in list(book['Все фото'].values)[2:]] == [id]
         for title in ('По микрорайонам','По чатам','По видам работ','Чат × микрорайон','Вид работы × микрорайон'):
-            assert len(list(book[title].values)) == 1
+            assert len(list(book[title].values)) == 2
 
 
 def test_sorting_scope_does_not_bypass_chat_or_spam_permissions(sorting_api):

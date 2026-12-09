@@ -134,5 +134,5 @@ def test_work_district_matrix_matches_scoped_photo_lists_and_counts_no_spam(acce
         from openpyxl import load_workbook
         book = load_workbook(BytesIO(client.get('/api/export.xlsx', params=filters).content))
         exported = list(book['Вид работы × микрорайон'].values)
-        assert sum(row[-1] for row in exported[1:]) == report['total']
-        assert all(sum(row[1:-1]) == row[-1] for row in exported[1:])
+        assert sum(row[-1] for row in exported[2:]) == report['total']
+        assert all(sum(row[1:-1]) == row[-1] for row in exported[2:])

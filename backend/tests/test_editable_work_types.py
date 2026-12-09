@@ -105,7 +105,7 @@ def test_add_rename_and_reorder_keep_codes_photos_and_model_indices(access_api):
     assert client.get('/api/photos/map').json()['items'][0]['work_type_name'] == 'Урны и корзины'
     assert client.get('/api/reports').json()['work_types'][0]['name'] == 'Урны и корзины'
     wb = load_workbook(BytesIO(client.get('/api/export.xlsx').content))
-    assert wb['Все фото'].cell(2, 7).value == 'Урны и корзины'
+    assert wb['Все фото'].cell(3, 7).value == 'Урны и корзины'
     assert len(client.get('/api/meta').json()['work_types']) == 17
     with AccessSession(engine) as db:
         assert db.get(Photo, 10).work_type == 'BIN_EMPTYING'

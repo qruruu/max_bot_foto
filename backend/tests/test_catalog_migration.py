@@ -132,5 +132,5 @@ def test_api_and_export_use_only_short_labels(admin, db):
     export = admin.get("/api/export.xlsx")
     assert export.status_code == 200
     workbook = load_workbook(BytesIO(export.content))
-    assert workbook["Все фото"].cell(2, 7).value == "УРНЫ"
+    assert workbook["Все фото"].cell(3, 7).value == "УРНЫ"
     assert admin.get("/api/photos?work_type=MAF_INSPECTION").status_code == 422

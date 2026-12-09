@@ -115,7 +115,7 @@ def test_excel_photo_label_includes_the_marker(defect_photo, monkeypatch):
     db.scalars.return_value = [photo]
     monkeypatch.setattr("app.reports.summarize", lambda *args: dict(chats=[], districts=[], work_types=[], matrix=[]))
     book = load_workbook(BytesIO(export_excel(db, PhotoFilters())))
-    assert book["Все фото"].cell(2, 7).value == "УРНЫ · НЕИСПРАВНОСТЬ"
+    assert book["Все фото"].cell(3, 7).value == "УРНЫ · НЕИСПРАВНОСТЬ"
 
 
 def test_migration_defaults_existing_and_new_photos_to_unmarked():

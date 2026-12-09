@@ -31,7 +31,7 @@ def test_all_operator_views_use_the_same_mode_and_chat_scope(access_api, mode, e
     summary = client.get('/api/day-reviews/2026-10-18').json()
     assert (summary['total'], summary['ai_pending'], summary['cohort']) == (1, 1, mode)
     book = load_workbook(BytesIO(client.get('/api/export.xlsx').content))
-    assert [row[0] for row in list(book['Все фото'].values)[1:]] == [expected]
+    assert [row[0] for row in list(book['Все фото'].values)[2:]] == [expected]
     assert client.get(f'/api/photos/{expected}/next').json()['id'] is None
 
 

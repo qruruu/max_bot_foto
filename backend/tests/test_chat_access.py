@@ -236,8 +236,29 @@ def test_excel_all_sheets_are_scoped(access_api):
     result = client.get("/api/export.xlsx")
     assert result.status_code == 200, result.text
     book = load_workbook(BytesIO(result.content))
-    assert {row[0] for row in list(book["Все фото"].values)[1:]} == {10,50}
-    assert list(book["По чатам"].values)[1:] == [("Разрешённый",2)]
+    assert {row[0] for row in list(book["Все фото"].values)[2:]} == {10,50}
+    assert list(book["По чатам"].values)[2:] == [("Разрешённый",2)]
+
+
+@pytest.mark.parametrize(("params", "period"), [
+    ({}, "за всё время"),
+    ({"date_from": "2026-12-08", "date_to": "2026-12-08"}, "08.12.2026"),
+    ({"date_from": "2026-12-01", "date_to": "2026-12-08"}, "01.12.2026 — 08.12.2026"),
+    ({"date_from": "2026-12-01"}, "с 01.12.2026"),
+    ({"date_to": "2026-12-08"}, "по 08.12.2026"),
+    ({"day": "2026-12-08"}, "08.12.2026"),
+    ({"review_day": "2026-12-08"}, "08.12.2026"),
+])
+def test_excel_shows_selected_period_on_every_sheet(access_api, params, period):
+    client, _ = access_api
+    response = client.get("/api/export.xlsx", params=params)
+    assert response.is_success, response.text
+    book = load_workbook(BytesIO(response.content))
+    for sheet in book:
+        assert sheet["A1"].value == "Период отчёта: " + period
+        assert sheet.freeze_panes == "A3"
+        assert sheet.auto_filter.ref.startswith("A2:")
+    assert book["По чатам"]["A2"].value == "Название"
 
 
 def test_allowed_photo_remains_readable_and_editable(access_api, monkeypatch):
