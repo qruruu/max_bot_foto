@@ -45,9 +45,9 @@ from app.models import (
     Organization,
     PlatformOwner,
 )
-from app.permissions import Permission, has_permission
 from app.organization_context import current_organization, workspace_url
 from app.organization_registry import control_session
+from app.permissions import Permission, has_permission
 from app.schemas import StrictModel
 
 public_router = APIRouter(prefix="/api/public/appeals", tags=["citizen appeals"])

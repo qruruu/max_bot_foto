@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import Field, field_validator
-from sqlalchemy import and_, delete, or_, func, insert, literal, select, text, update
+from sqlalchemy import and_, delete, func, insert, literal, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased, load_only
 
@@ -28,7 +28,12 @@ from app.appeal_events import (
     record_event,
     unanswered_comments,
 )
-from app.appeal_photo_download import ResponsePhotoIds, attachment_bytes, published_chat_ids, response_photo_download
+from app.appeal_photo_download import (
+    ResponsePhotoIds,
+    attachment_bytes,
+    published_chat_ids,
+    response_photo_download,
+)
 from app.appeal_search import appeal_search
 from app.appeal_statuses import AppealStatus, is_final
 from app.appeal_task_sharing import (

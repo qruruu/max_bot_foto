@@ -371,9 +371,10 @@ def test_initial_fill_command_targets_shashko_only_and_never_overwrites_settings
 
 
 def test_contract_changes_move_existing_originals_automatically(admin, db, monkeypatch):
+    from test_disk_folders import CompanyDisk
+
     from app.models import Job
     from app.processing import move_contract_original
-    from test_disk_folders import CompanyDisk
 
     district = District(name="11А мкр", geometry=from_shape(MultiPolygon([Polygon(
         [(0, 0), (0, 1), (1, 1), (1, 0), (0, 0)])]), srid=4326))
@@ -381,6 +382,7 @@ def test_contract_changes_move_existing_originals_automatically(admin, db, monke
     db.add_all([district, inbox])
     db.flush()
     import hashlib
+
     from app.disk_folders import photo_destination
     disk = CompanyDisk()
     monkeypatch.setattr("app.processing.YandexDisk", lambda: disk)
@@ -424,9 +426,10 @@ def test_contract_changes_move_existing_originals_automatically(admin, db, monke
     config["contracts"][0]["number"] = "61"
     save([photo_id])
     assert "/Контракт 61/" in photos[0].yandex_disk_path
+    from pathlib import PurePosixPath
+
     from app.exchange_housekeeping import prune_vacated_folder
     from app.models import Audit
-    from pathlib import PurePosixPath
     plans = db.scalars(select(Job.object_id).where(Job.kind == "PRUNE_FOLDER")).all()
     plan = next(db.get(Audit, pid) for pid in plans if "/Контракт 60/" in db.get(Audit, pid).old_value["path"])
     source = PurePosixPath(plan.old_value["path"])
