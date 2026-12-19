@@ -376,3 +376,23 @@ def test_legacy_inputs_and_explicit_scope_are_distinct():
     assert "allowed_chat_ids" not in UserUpdate(name="New").model_dump(exclude_unset=True)
     assert UserUpdate(allowed_chat_ids=None).model_dump(exclude_unset=True) == {"allowed_chat_ids":None}
     assert UserCreate(login="new",name="New",password="long-password-123").allowed_chat_ids is None
+
+
+def test_excel_matrix_formats_totals_and_keeps_user_text_literal():
+    from openpyxl import Workbook
+
+    from app.reports import write_excel_sheet
+
+    workbook = Workbook(write_only=True)
+    write_excel_sheet(workbook, "Чат × микрорайон", ["Чат", "=Район", "Всего"],
+                      [["@Название", 2, 2]], "Период отчёта: 01.12.2026")
+    data = BytesIO()
+    workbook.save(data)
+    data.seek(0)
+    sheet = load_workbook(data).active
+    assert sheet["B2"].data_type == "s"
+    assert sheet["B2"].value == "'=Район"
+    assert sheet["A3"].value == "'@Название"
+    assert sheet["C3"].value == 2 and sheet["C3"].font.bold
+    assert sheet.auto_filter.ref == "A2:C3"
+    assert "A1:C1" in sheet.merged_cells

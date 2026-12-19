@@ -1,10 +1,11 @@
 from io import BytesIO
+from textwrap import wrap
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.orm import Session
@@ -236,6 +237,80 @@ def export_period_label(filters: PhotoFilters) -> str:
     return f"Период отчёта: {period}"
 
 
+PHOTO_EXPORT_WIDTHS = (10, 18, 18, 24, 23, 19, 20, 13, 13, 25, 16, 15, 17, 21, 26, 34, 41, 24)
+PHOTO_EXPORT_FORMATS = {2: 'dd"."mm"."yyyy', 3: "hh:mm:ss", 4: 'dd"."mm"."yyyy hh:mm:ss', 13: "0.00%"}
+
+
+def write_excel_sheet(workbook, name, columns, rows, period_label):
+    ws = workbook.create_sheet(name)
+    detail = name == "Все фото"
+    matrix = len(columns) > 2 and not detail
+    if detail:
+        widths = PHOTO_EXPORT_WIDTHS
+    elif matrix:
+        widths = (27, *(max(16, min(24, len(label) + 5)) for label in columns[1:-1]), 14)
+    else:
+        widths = (33, 18)
+
+    ws.freeze_panes = "A3"
+    ws.sheet_view.showGridLines = False
+    ws.sheet_format.defaultRowHeight = 16
+    ws.row_dimensions[1].height = 26
+    ws.row_dimensions[2].height = 29 if detail or matrix else 22
+    for index, width in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(index)].width = width
+
+    last_title_column = min(len(columns), 4)
+    ws.merged_cells.add(f"A1:{get_column_letter(last_title_column)}1")
+    period = WriteOnlyCell(ws, value=period_label)
+    period.font = Font(size=14, bold=True, color="123C37")
+    period.fill = PatternFill("solid", fgColor="E5F3EF")
+    period.alignment = Alignment(vertical="center", indent=1)
+    ws.append([period])
+
+    header_font = Font(size=10, bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="164E47")
+    header_alignment = Alignment(vertical="center", wrap_text=True, indent=1)
+    headers = []
+    for label in columns:
+        cell = WriteOnlyCell(ws, value=literal(label))
+        cell.font, cell.fill, cell.alignment = header_font, header_fill, header_alignment
+        headers.append(cell)
+    ws.append(headers)
+
+    body_font = Font(size=10, color="21312F")
+    total_font = Font(size=10, bold=True, color="164E47")
+    stripe = PatternFill("solid", fgColor="F2F7F6")
+    white = PatternFill("solid", fgColor="FFFFFF")
+    total_fill = PatternFill("solid", fgColor="E5F3EF")
+    text_alignment = Alignment(vertical="center", wrap_text=not detail, indent=1)
+    number_alignment = Alignment(vertical="center", horizontal="right", indent=1)
+    last_row = 2
+    for last_row, row in enumerate(rows, 3):
+        fill = white if last_row % 2 else stripe
+        lines = 1
+        cells = []
+        for index, value in enumerate(row, 1):
+            cell = WriteOnlyCell(ws, value=literal(value))
+            total = matrix and index == len(columns)
+            cell.font, cell.fill = (total_font, total_fill) if total else (body_font, fill)
+            if isinstance(value, str):
+                if not detail:
+                    lines = max(lines, len(wrap(value, width=max(8, widths[index - 1] - 4))))
+                cell.alignment = text_alignment
+            elif detail and index in (2, 3, 4):
+                cell.alignment = text_alignment
+            else:
+                cell.alignment = number_alignment
+            if detail and index in PHOTO_EXPORT_FORMATS:
+                cell.number_format = PHOTO_EXPORT_FORMATS[index]
+            cells.append(cell)
+        if lines > 1:
+            ws.row_dimensions[last_row].height = min(409, 6 + lines * 14)
+        ws.append(cells)
+    ws.auto_filter.ref = f"A2:{get_column_letter(len(columns))}{last_row}"
+
+
 def export_excel(db: Session, filters: PhotoFilters, user=None) -> bytes:
     # Normal exports follow the work report. An explicit auxiliary status can
     # still export that separate archive through filtered()'s status exception.
@@ -245,23 +320,7 @@ def export_excel(db: Session, filters: PhotoFilters, user=None) -> bytes:
     period_label = export_period_label(filters)
 
     def sheet(name, columns, rows):
-        ws = wb.create_sheet(name)
-        ws.freeze_panes = "A3"
-        ws.column_dimensions["A"].width = len(period_label) + 3
-        period_cell = WriteOnlyCell(ws, value=period_label)
-        period_cell.font = Font(bold=True, color="164E47")
-        ws.append([period_cell])
-        cells = []
-        for label in columns:
-            cell = WriteOnlyCell(ws, value=label)
-            cell.font, cell.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="164E47")
-            cells.append(cell)
-        ws.append(cells)
-        count = 2
-        for row in rows:
-            ws.append([literal(x) for x in row])
-            count += 1
-        ws.auto_filter.ref = f"A2:{get_column_letter(len(columns))}{count}"
+        write_excel_sheet(wb, name, columns, rows, period_label)
 
     districts = dict(db.execute(select(District.id, District.name)).all())
     operators = dict(db.execute(select(User.id, User.name)).all())
