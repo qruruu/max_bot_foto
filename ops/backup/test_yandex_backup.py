@@ -1,5 +1,8 @@
 import importlib.util
 import json
+import os
+import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,64 +34,67 @@ class YandexArchiveTests(unittest.TestCase):
         with self.assertRaises(module.BackupError):
             module.YandexBackup.validate_sources([dict(self.sources[0], id='../outside')])
 
-    def test_capture_preserves_deleted_files_and_excludes_auth_config(self):
-        target = self.archive.files / 'default' / 'PHOTOS'
-        target.mkdir(parents=True)
-        (target / 'deleted.jpg').write_bytes(b'old photo')
-        actions = []
+    def previous(self):
+        return dict(schema=2, mode='consolidated', files=1, parents=[], sha256={'files/default/PHOTOS/deleted.jpg': 'a' * 64},
+                    index={'files/default/PHOTOS/deleted.jpg': [3, 'b' * 32]})
+
+    def test_only_changes_are_downloaded_and_deleted_paths_survive(self):
+        previous = self.previous()
+        previous['files'] = 2
+        key = 'files/default/PHOTOS/same'
+        previous['index'][key] = [3, 'b' * 32]
+        previous['sha256'][key] = 'c' * 64
+        self.archive.stage.mkdir()
 
         def transfer(config, action, source, destination=None, *options):
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
-            self.assertIn('secret-test-token', config.read_text())
-            actions.append(action)
-            if action == 'lsjson':
+            if source == 'account:':
                 return b'[{"Name":"PHOTOS","IsDir":true}]'
-            if action == 'size':
-                return b'{"count":1,"bytes":3}'
-            if action == 'copy':
-                Path(destination, 'new.jpg').write_bytes(b'new')
-                self.assertIn('--checksum', options)
-            if action == 'check':
-                self.assertIn('--one-way', options)
-            return b''
+            if action == 'lsjson':
+                return json.dumps([dict(Path='same', Size=3, Hashes={'MD5': 'b' * 32}),
+                                   dict(Path='new', Size=3, Hashes={'MD5': module.hashlib.md5(b'new').hexdigest()})])
+            self.assertEqual(action, 'copy')
+            self.assertEqual(Path(options[1]).read_text(), 'new\n')
+            (destination / 'new').write_bytes(b'new')
 
         with patch.object(self.archive, 'rclone', side_effect=transfer):
-            manifest = self.archive.capture(self.sources)
-        self.assertEqual(actions, ['lsjson', 'size', 'copy', 'check'])
-        self.assertEqual((target / 'deleted.jpg').read_bytes(), b'old photo')
-        self.assertEqual(manifest['files'], 2)
-        self.assertNotIn('secret-test-token', (self.archive.stage / 'manifest.json').read_text())
+            m = self.archive.capture(self.sources, previous, ['d' * 64])
+        self.assertEqual(m['files'], 3)
+        self.assertEqual(m['changed'], 1)
+        self.assertEqual(m['sha256'][key], 'c' * 64)
+        self.assertIn('files/default/PHOTOS/deleted.jpg', m['sha256'])
+        self.assertNotIn('secret-test-token', json.dumps(m))
         self.assertEqual(list(self.state.glob('.yandex-auth-*')), [])
 
-    def test_failed_copy_cannot_upload_or_prune(self):
-        self.app.restic.return_value = SimpleNamespace(stdout=b'[]')
-        with patch.object(self.archive, 'discover', return_value=self.sources), \
-                patch.object(self.archive, 'capture', side_effect=module.BackupError('copy failed')):
-            with self.assertRaises(module.BackupError):
-                self.archive.backup()
-        self.assertEqual(self.app.restic.call_args_list[0].args[0], ['snapshots', '--json'])
-        self.assertEqual(self.app.restic.call_count, 1)
+    def test_failed_copy_or_upload_never_prunes(self):
+        for fail in ('capture', 'publish'):
+            with patch.object(self.archive, 'snapshots', return_value=[{'id': 'a' * 64}]), \
+                    patch.object(self.archive, 'manifest', return_value=self.previous()), \
+                    patch.object(self.archive, 'discover', return_value=self.sources), \
+                    patch.object(self.archive, 'capture', return_value=self.previous()), \
+                    patch.object(self.archive, 'publish'):
+                getattr(self.archive, fail).side_effect = module.BackupError('failed')
+                with self.assertRaises(module.BackupError):
+                    self.archive.backup()
+                self.assertFalse(self.archive.stage.exists())
+                self.app.restic.assert_not_called()
 
-    def test_failed_upload_never_prunes_previous_versions(self):
-        self.app.restic.side_effect = [SimpleNamespace(stdout=b'[]'), module.BackupError('upload failed')]
-        with patch.object(self.archive, 'discover', return_value=self.sources), \
-                patch.object(self.archive, 'capture', return_value={'files': 2, 'bytes': 6}):
-            with self.assertRaises(module.BackupError):
-                self.archive.backup()
-        self.assertFalse(any('forget' in call.args[0] for call in self.app.restic.call_args_list))
+    def test_pruning_keeps_base_of_oldest_daily_version_and_excludes_project(self):
+        ids = [str(n) * 64 for n in range(10)]
+        rows = [dict(id=i, time=i) for i in ids]
+        self.app.restic.return_value = SimpleNamespace(stdout=json.dumps(rows))
+        with patch.object(self.archive, 'manifest', return_value=dict(schema=2, mode='incremental', parents=[ids[1], ids[2]])):
+            self.archive.prune()
+        self.assertEqual(self.app.restic.call_args_list[0].args[0][-2:],
+                         ['--tag', 'max-foto-yandex-complete'])
+        self.assertEqual(self.app.restic.call_args.args[0], ['forget', '--prune', ids[0]])
 
-    def test_retention_is_separate_from_project_snapshots(self):
-        self.app.restic.side_effect = [SimpleNamespace(stdout=b'[]'),
-            SimpleNamespace(stdout=b'{"message_type":"summary","snapshot_id":"1234abcd"}\n'),
-            SimpleNamespace(stdout=b''),
-            SimpleNamespace(stdout=b'[{"time":"2026-10-29","id":"snapshot-full-id"}]'),
-            SimpleNamespace(stdout=b'')]
-        with patch.object(self.archive, 'discover', return_value=self.sources), \
-                patch.object(self.archive, 'capture', return_value={'files': 2, 'bytes': 6, 'sources': []}):
-            self.archive.backup()
-        policy = self.app.restic.call_args_list[-1].args[0]
-        self.assertEqual(policy, ['forget', '--host', 'LogosIT', '--tag', 'max-foto-yandex-complete',
-                                  '--group-by', 'host', '--keep-last', '7', '--prune'])
+    def test_missing_dependency_stops_prune(self):
+        with patch.object(self.archive, 'snapshots', return_value=[dict(id='a' * 64)]), \
+                patch.object(self.archive, 'manifest', return_value=dict(schema=2, mode='incremental', parents=['b' * 64])):
+            with self.assertRaises(module.BackupError):
+                self.archive.prune()
+        self.app.restic.assert_not_called()
 
     def test_only_read_actions_and_local_destinations_are_allowed(self):
         for action, destination in [('delete', None), ('sync', '/tmp/local'), ('copy', 'other:remote')]:
@@ -108,16 +114,51 @@ class YandexArchiveTests(unittest.TestCase):
         self.assertNotIn('secret-test-token', str(raised.exception))
         self.assertNotIn('secret-test-token', (self.state / 'yandex-transfer-error.json').read_text())
 
+    @unittest.skipUnless(shutil.which('restic'), 'requires restic')
+    def test_real_restic_overlay_and_weekly_consolidation(self):
+        env = dict(PATH=os.environ['PATH'], RESTIC_PASSWORD=secrets.token_hex(),
+                   RESTIC_REPOSITORY=str(self.state / 'repo'), HOME=str(self.state))
+
+        def restic(args):
+            return subprocess.run(['restic'] + args, env=env, stdout=subprocess.PIPE,
+                                  check=True, timeout=120)
+
+        restic(['init'])
+        self.app.restic = restic
+        a = self.archive
+        a.files.mkdir(parents=True)
+        changed = a.files / 'old.jpg'
+        changed.write_bytes(b'old')
+        retained = a.files / 'unchanged'
+        retained.write_bytes(b'keep')
+        m = dict(schema=2, mode='consolidated', parents=[], files=2, bytes=7, sources=[], changed=0,
+                 sha256={'files/old.jpg': module.file_hash(changed),
+                         'files/unchanged': module.file_hash(retained)})
+        base = a.publish(m, module.utcnow())
+        retained.unlink()
+        changed.write_bytes(b'new')
+        m['sha256']['files/old.jpg'] = module.file_hash(changed)
+        m.update(parents=[base], mode='incremental', changed=1)
+        a.publish(m, module.utcnow())
+        shutil.rmtree(a.stage)
+        a.verify()
+        self.assertFalse(a.stage.exists())
+        self.assertEqual(len(a.snapshots()), 3)
+        restored, manifest = a.restore(a.snapshots()[-1]['id'], self.state / 'restored')
+        self.assertEqual(manifest['parents'], [])
+        self.assertEqual((restored / 'files/old.jpg').read_bytes(), b'new')
+        self.assertEqual((restored / 'files/unchanged').read_bytes(), b'keep')
+
     def test_restore_detects_corrupted_photo(self):
-        (self.state / 'yandex-last-success.json').write_text(json.dumps(
-            {'snapshot_id': 'snapshot', 'bytes': 3}))
+        m = dict(schema=2, mode='consolidated', parents=[], bytes=3, sha256={'files/photo.jpg': '0' * 64})
+        self.archive.snapshots = Mock(return_value=[dict(id='a' * 64)])
+        self.archive.manifest = Mock(return_value=m)
 
         def restore(args):
             root = Path(args[-1]) / str(self.archive.stage).lstrip('/')
             (root / 'files').mkdir(parents=True)
             (root / 'files/photo.jpg').write_bytes(b'bad')
-            (root / 'manifest.json').write_text(json.dumps(
-                {'sha256': {'files/photo.jpg': '0' * 64}}))
+            (root / 'manifest.json').write_text(json.dumps(m))
 
         self.app.restic.side_effect = restore
         with self.assertRaisesRegex(module.BackupError, 'checksum'):

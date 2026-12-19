@@ -2,6 +2,7 @@
 """Read service-owned Yandex folders into a cumulative, encrypted photo archive."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -74,7 +75,7 @@ class YandexBackup:
         for path in (self.root, self.stage, self.files):
             if path.is_symlink():
                 raise BackupError('Yandex archive must not be a symlink')
-            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     @staticmethod
     def validate_sources(sources):
@@ -107,9 +108,9 @@ class YandexBackup:
 
     @staticmethod
     def rclone(config, action, source, destination=None, *options):
-        if action not in ('lsjson', 'size', 'copy', 'check') or not source.startswith('account:'):
+        if action not in ('lsjson', 'copy') or not source.startswith('account:'):
             raise BackupError('Only read operations on Yandex are permitted')
-        if action in ('copy', 'check'):
+        if action == 'copy':
             if destination is None or not Path(destination).is_absolute():
                 raise BackupError('Yandex destination must be a local absolute path')
         args = ['rclone', '--config', str(config), '--log-level', 'ERROR',
@@ -138,10 +139,39 @@ class YandexBackup:
                               f'{", ".join(kinds) or "see yandex-transfer-error.json"}; previous copies kept')
         return result.stdout
 
-    def capture(self, sources):
+    def snapshots(self):
+        rows = json.loads(self.app.restic(['snapshots', '--json', '--host',
+                          self.app.config['host'], '--tag', self.tag]).stdout)
+        if not rows:
+            raise BackupError('No completed Yandex archive found')
+        return sorted(rows, key=lambda row: row['time'])
+
+    def manifest(self, snapshot):
+        if not re.fullmatch('[a-f0-9]{64}', snapshot):
+            raise BackupError('Expected full snapshot ID')
+        return json.loads(self.app.restic(['dump', snapshot, str(self.stage / 'manifest.json')]).stdout)
+
+    @staticmethod
+    def chain(manifest):
+        if manifest.get('schema') == 1 and manifest.get('mode') == 'cumulative-copy':
+            return []
+        if manifest.get('schema') != 2 or not isinstance(manifest.get('parents'), list):
+            raise BackupError('Unknown archive schema')
+        parents = manifest['parents']
+        if (manifest.get('mode') not in ('incremental', 'consolidated')
+                or bool(parents) != (manifest['mode'] == 'incremental')
+                or any(not re.fullmatch('[a-f0-9]{64}', part) for part in parents)
+                or len(set(parents)) != len(parents)):
+            raise BackupError('Invalid archive chain')
+        return parents
+
+    def capture(self, sources, previous, parents):
+        hashes = previous['sha256'].copy()
+        index = previous['index'].copy()
+        if not hashes or hashes.keys() != index.keys() or len(hashes) != previous['files']:
+            raise BackupError('Incomplete previous archive index')
         inventory = []
-        # copy deliberately preserves files removed remotely. There is no sync,
-        # delete, purge or write operation against Yandex in this program.
+        changed = 0
         with tempfile.TemporaryDirectory(prefix='.yandex-auth-', dir=self.app.state) as temporary:
             config = Path(temporary) / 'rclone.conf'
             for source in sources:
@@ -167,91 +197,174 @@ class YandexBackup:
                         if ancestor.is_symlink():
                             raise BackupError('Refusing a symlink in the photo archive')
                     remote = 'account:' + name
-                    size = json.loads(self.rclone(config, 'size', remote, None, '--json'))
-                    # Reserve an extra complete source copy plus 2 GiB so that a
-                    # growing archive cannot fill the application's filesystem.
-                    if shutil.disk_usage(self.root).free < size['bytes'] + 2 * 1024**3:
-                        raise BackupError('Insufficient free space for the Yandex archive')
-                    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    print(json.dumps({'copying_folder': name, 'files': size['count'],
-                                      'bytes': size['bytes']}), flush=True)
-                    self.rclone(config, 'copy', remote, destination, '--checksum',
-                                '--transfers', '32', '--checkers', '8',
-                                '--buffer-size', '1M', '--bwlimit', '6M')
-                    # One-way check allows retained deleted files locally, while
-                    # proving that current source files match their MD5 hashes.
-                    self.rclone(config, 'check', remote, destination, '--one-way', '--checkers', '4')
-                    entry.update(source_files=size['count'], source_bytes=size['bytes'])
-                    print(json.dumps({'copied_folder': name, 'files': size['count'],
-                                      'bytes': size['bytes']}), flush=True)
-        if not any(entry['present'] for entry in inventory):
-            raise BackupError('None of the service folders exist on Yandex; previous copies kept')
-        hashes = {}
-        for path in sorted(self.files.rglob('*')):
-            if path.is_symlink():
-                raise BackupError('Unexpected symlink in the photo archive')
-            if path.is_file():
-                hashes[str(path.relative_to(self.stage))] = file_hash(path)
-        if not hashes:
-            raise BackupError('The Yandex photo archive is empty; previous copies kept')
-        manifest = {'schema': 1, 'captured_at': utcnow(), 'mode': 'cumulative-copy',
-                    'sources': inventory, 'sha256': hashes,
-                    'files': len(hashes),
-                    'bytes': sum(path.stat().st_size for path in self.files.rglob('*') if path.is_file())}
-        recovery = self.app.state / 'yandex-recovered-originals.json'
-        if recovery.is_file():
-            manifest['recovered_originals'] = [
-                {'path': row['path'], 'sha256': row['sha256'], 'source': 'MAX original'}
-                for row in json.loads(recovery.read_text()) if row.get('success')
-                and hashes.get('files/default/' + row['path'].removeprefix('disk:/')) == row['sha256']]
-        atomic_json(self.stage / 'manifest.json', manifest)
-        return manifest
+                    rows = json.loads(self.rclone(config, 'lsjson', remote, None,
+                                                  '-R', '--files-only', '--hash-type', 'MD5'))
+                    pending = {}
+                    total = 0
+                    seen = set()
+                    for row in rows:
+                        path = row['Path']
+                        if (not path or Path(path).is_absolute() or '..' in Path(path).parts
+                                or str(Path(path)) != path or any(c in path for c in '\r\n\0')
+                                or path in seen):
+                            raise BackupError('Invalid or duplicate file path')
+                        seen.add(path)
+                        size = row['Size']
+                        md5 = row['Hashes']['MD5'].lower()
+                        if size < 0 or not re.fullmatch('[a-f0-9]{32}', md5):
+                            raise BackupError('Invalid Yandex file metadata')
+                        total += size
+                        key = str((destination / path).relative_to(self.stage))
+                        if index.get(key) != [size, md5]:
+                            pending[path] = (key, size, md5)
+                    entry.update(source_files=len(rows), source_bytes=total)
+                    if not pending:
+                        continue
+                    if shutil.disk_usage(self.root).free < sum(v[1] for v in pending.values()) + 2 * 1024**3:
+                        raise BackupError('Insufficient free space for changed files')
+                    selection = config.parent / 'paths'
+                    selection.write_text(''.join(p + '\n' for p in pending))
+                    destination.mkdir(parents=True, mode=0o700, exist_ok=True)
+                    self.rclone(config, 'copy', remote, destination, '--files-from-raw',
+                                str(selection), '--no-traverse', '--transfers', '16',
+                                '--checkers', '8', '--buffer-size', '1M', '--bwlimit', '6M')
+                    actual = {str(p.relative_to(destination)) for p in destination.rglob('*') if p.is_file()}
+                    if actual != pending.keys():
+                        raise BackupError('Unexpected changed file set')
+                    for path, (key, size, md5) in pending.items():
+                        local = destination / path
+                        digest = hashlib.md5()
+                        with local.open('rb') as stream:
+                            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                                digest.update(block)
+                        if local.is_symlink() or local.stat().st_size != size or digest.hexdigest() != md5:
+                            raise BackupError('Yandex checksum mismatch')
+                        hashes[key] = file_hash(local)
+                        index[key] = [size, md5]
+                    changed += len(pending)
+        if not any(item.get('source_files') for item in inventory):
+            raise BackupError('Empty Yandex inventory')
+        return dict(schema=2, mode='incremental', parents=parents, captured_at=utcnow(),
+                    sources=inventory, sha256=hashes, index=index, files=len(index),
+                    bytes=sum(v[0] for v in index.values()), changed=changed,
+                    recovered_originals=previous.get('recovered_originals', []))
 
-    def backup(self):
-        self.app.restic(['snapshots', '--json'])
-        started = utcnow()
-        manifest = self.capture(self.discover())
-        result = self.app.restic(['backup', '--host', self.app.config['host'], '--tag',
+    def publish(self, manifest, started):
+        atomic_json(self.stage / 'manifest.json', manifest)
+        result = self.app.restic(['backup', '--force', '--host', self.app.config['host'], '--tag',
                                  self.candidate_tag, '--json', str(self.stage)])
         summaries = [json.loads(line) for line in result.stdout.decode().splitlines()
                      if line.startswith('{')]
-        summaries = [row for row in summaries if row.get('message_type') == 'summary']
-        if len(summaries) != 1 or not summaries[0].get('snapshot_id'):
-            raise BackupError('No successful Yandex snapshot reported')
-        summary = summaries[0]
-        self.app.restic(['tag', '--remove', self.candidate_tag, '--add', self.tag,
-                         summary['snapshot_id']])
-        snapshots = json.loads(self.app.restic(['snapshots', '--json', '--host',
-                               self.app.config['host'], '--tag', self.tag]).stdout)
-        latest = max(snapshots, key=lambda row: row['time'])
-        self.app.restic(['forget', '--host', self.app.config['host'], '--tag', self.tag,
-                         '--group-by', 'host', '--keep-last',
-                         str(self.app.config.get('yandex_keep_last', 7)), '--prune'])
+        summary, = [row for row in summaries if row.get('message_type') == 'summary']
+        candidate = summary['snapshot_id']
+        if not re.fullmatch('[a-f0-9]{8,64}', candidate):
+            raise BackupError('Invalid candidate ID')
+        raw = self.app.restic(['dump', candidate, str(self.stage / 'manifest.json')]).stdout
+        if raw != (self.stage / 'manifest.json').read_bytes():
+            raise BackupError('Uploaded manifest mismatch')
+        self.app.restic(['tag', '--remove', self.candidate_tag, '--add', self.tag, candidate])
+        latest = self.snapshots()[-1]
+        if self.manifest(latest['id']) != manifest:
+            raise BackupError('Unexpected latest snapshot')
         status = {'success': True, 'started_at': started, 'finished_at': utcnow(),
                   'snapshot_id': latest['id'], 'files': manifest['files'], 'bytes': manifest['bytes'],
                   'data_added': summary.get('data_added'), 'sources': manifest['sources'],
+                  'changed': manifest['changed'], 'parents': manifest['parents'],
                   'recovered_originals': len(manifest.get('recovered_originals', []))}
         atomic_json(self.app.state / 'yandex-last-success.json', status)
         atomic_json(self.app.state / 'yandex-last-attempt.json', status)
         print(json.dumps(status, ensure_ascii=False), flush=True)
+        return latest['id']
+
+    def backup(self):
+        started = utcnow()
+        rows = self.snapshots()
+        latest = rows[-1]['id']
+        status_file = self.app.state / 'yandex-last-success.json'
+        if status_file.exists():
+            last = json.loads(status_file.read_text())['snapshot_id']
+            if last not in {r['id'] for r in rows}:
+                raise BackupError('Last successful archive missing, refusing to regress')
+        previous = self.manifest(latest)
+        parents = self.chain(previous) + [latest]
+        if not set(parents) <= {r['id'] for r in rows}:
+            raise BackupError('Missing archive dependency')
+        if previous['schema'] == 1:
+            # One-time upgrade from a verified cumulative archive.
+            seed = self.root / 'migration'
+            if previous != json.loads((seed / 'manifest.json').read_text()):
+                raise BackupError('Migration source differs from Selectel')
+            previous['index'] = json.loads((self.root / 'migration-index.json').read_text())
+        self.stage.mkdir(mode=0o700)
+        try:
+            manifest = self.capture(self.discover(), previous, parents)
+            self.publish(manifest, started)
+        finally:
+            shutil.rmtree(self.stage)
+
+    def restore(self, snapshot, target):
+        manifest = self.manifest(snapshot)
+        if shutil.disk_usage(target.parent).free < manifest['bytes'] + 2 * 1024**3:
+            raise BackupError('Insufficient free space for isolated restore')
+        target.mkdir(mode=0o700)
+        for part in self.chain(manifest) + [snapshot]:
+            if not re.fullmatch('[a-f0-9]{64}', part):
+                raise BackupError('Invalid restore dependency')
+            self.app.restic(['restore', part, '--target', str(target)])
+        restored = target / str(self.stage).lstrip('/')
+        if json.loads((restored / 'manifest.json').read_text()) != manifest:
+            raise BackupError('Restored manifest mismatch')
+        actual = set()
+        for path in restored.rglob('*'):
+            if path.is_symlink():
+                raise BackupError('Unexpected symlink')
+            if path.is_file():
+                actual.add(str(path.relative_to(restored)))
+        if actual != set(manifest['sha256']) | {'manifest.json'}:
+            raise BackupError('Restored photo file set differs from manifest')
+        for relative, expected in manifest['sha256'].items():
+            if file_hash(restored / relative) != expected:
+                raise BackupError('Restored photo checksum mismatch')
+        return restored, manifest
+
+    def prune(self):
+        rows = self.snapshots()
+        # Keep at least seven daily versions plus weekly consolidation points.
+        keep = max(7, int(self.app.config.get('yandex_keep_last', 7)))
+        protected = set()
+        daily = 0
+        for row in reversed(rows):
+            manifest = self.manifest(row['id'])
+            protected.update(self.chain(manifest))
+            protected.add(row['id'])
+            if manifest.get('mode') != 'consolidated':
+                daily += 1
+            if daily >= keep:
+                break
+        ids = {row['id'] for row in rows}
+        if not protected <= ids:
+            raise BackupError('Missing required snapshots, refusing retention')
+        expired = sorted(ids - protected)
+        if expired:
+            self.app.restic(['forget', '--prune', *expired])
 
     def verify(self):
-        status = json.loads((self.app.state / 'yandex-last-success.json').read_text())
-        if shutil.disk_usage(self.root).free < status['bytes'] + 2 * 1024**3:
-            raise BackupError('Insufficient free space for an isolated photo restore')
+        started = utcnow()
+        snapshot = self.snapshots()[-1]['id']
         with tempfile.TemporaryDirectory(prefix='verify-', dir=self.root) as temporary:
-            self.app.restic(['restore', status['snapshot_id'], '--target', temporary])
-            restored = Path(temporary) / str(self.stage).lstrip('/')
-            manifest = json.loads((restored / 'manifest.json').read_text())
-            actual = {str(path.relative_to(restored)) for path in restored.rglob('*') if path.is_file()}
-            if actual != set(manifest['sha256']) | {'manifest.json'}:
-                raise BackupError('Restored photo file set differs from the manifest')
-            for relative, expected in manifest['sha256'].items():
-                path = restored / relative
-                if (not path.is_relative_to(restored) or '..' in Path(relative).parts
-                        or path.is_symlink() or not path.is_file() or file_hash(path) != expected):
-                    raise BackupError('Restored photo checksum mismatch')
-        result = {'success': True, 'snapshot_id': status['snapshot_id'],
+            restored, manifest = self.restore(snapshot, Path(temporary) / 'data')
+            if self.chain(manifest):
+                # Reuse the verified restore as next week's base, with no second download.
+                manifest.update(mode='consolidated', parents=[], changed=0)
+                if self.stage.exists():
+                    raise BackupError('Unexpected staging directory')
+                restored.rename(self.stage)
+                try:
+                    self.publish(manifest, started)
+                finally:
+                    shutil.rmtree(self.stage)
+                self.prune()
+        result = {'success': True, 'snapshot_id': snapshot,
                   'verified_at': utcnow(), 'files_checked': len(manifest['sha256'])}
         atomic_json(self.app.state / 'yandex-last-verification.json', result)
         print(json.dumps(result), flush=True)
@@ -260,8 +373,11 @@ class YandexBackup:
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['backup', 'verify', 'status'])
-    action = parser.parse_args().action
+    parser.add_argument('action', choices=['backup', 'verify', 'status', 'restore'])
+    parser.add_argument('--snapshot')
+    parser.add_argument('--target', type=Path)
+    args = parser.parse_args()
+    action = args.action
     app = Backup()
     if action == 'status':
         for name in ('yandex-last-success.json', 'yandex-last-attempt.json', 'yandex-last-verification.json'):
@@ -278,8 +394,15 @@ def main():
         signal.signal(signal.SIGINT, interrupted)
         try:
             archive = YandexBackup(app)
+            if action == 'restore':
+                if not args.snapshot or not args.target or not args.target.is_absolute():
+                    parser.error('Specify --snapshot FULL_ID --target /new/directory')
+                archive.restore(args.snapshot, args.target)
+                return
             getattr(archive, action)()
         except BaseException:
+            if action == 'restore':
+                raise
             name = 'yandex-last-attempt.json' if action == 'backup' else 'yandex-last-verification.json'
             atomic_json(app.state / name, {'success': False, 'action': action, 'failed_at': utcnow(),
                                          'error': 'Yandex backup operation failed; see service result'})

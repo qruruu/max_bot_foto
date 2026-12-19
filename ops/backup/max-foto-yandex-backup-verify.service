@@ -12,5 +12,5 @@ KillMode=mixed
 Nice=15
 IOSchedulingClass=idle
 CPUQuota=75%
-MemoryMax=700M
+MemoryMax=1200M
 UMask=0077

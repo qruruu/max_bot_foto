@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly Docker cache cleanup
+
+[Timer]
+OnCalendar=Wed *-*-* 04:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

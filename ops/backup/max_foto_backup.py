@@ -344,7 +344,7 @@ class Backup:
                 self.sync(Path(source), self.stage / 'server' / name)
         units = self.stage / 'server' / 'systemd'
         units.mkdir(parents=True, exist_ok=True)
-        for pattern in ('max-foto-backup*', 'max-foto-yandex-backup*'):
+        for pattern in ('max-foto-backup*', 'max-foto-yandex-backup*', 'max-foto-docker-cleanup.*'):
             for source in Path('/etc/systemd/system').glob(pattern):
                 if source.is_file():
                     shutil.copy2(source, units / source.name)
@@ -392,6 +392,8 @@ class Backup:
                   'files': summary.get('total_files_processed')}
         atomic_json(self.state / 'last-success.json', status)
         atomic_json(self.state / 'last-attempt.json', status)
+        # The Yandex job manages its own separate workspace.
+        shutil.rmtree(self.stage)
         print(json.dumps(status), flush=True)
 
     def verification_database_args(self, name, image, data_dir):

@@ -42,6 +42,26 @@ class BackupSafetyTests(unittest.TestCase):
             value = json.dumps(value).encode()
         return subprocess.CompletedProcess([], code, value, b'')
 
+    def test_cleanup_only_after_completed_application_backup(self):
+        self.app.stage.mkdir()
+        archive = self.app.state / 'yandex-disk' / 'staging'
+        archive.mkdir(parents=True)
+        summary = self.result({'message_type': 'summary', 'snapshot_id': 'abc'})
+        snapshots = self.result([{'time': '2026-12-19', 'id': 'def'}])
+        with patch.object(self.app, 'resume'), patch.object(
+                self.app, 'capture', return_value={'capture_pause_seconds': 1}), patch.object(
+                self.app, 'restic') as restic:
+            for outcome in (module.BackupError('prune failed'), self.result()):
+                restic.side_effect = [self.result(), summary, self.result(), snapshots, outcome]
+                if isinstance(outcome, Exception):
+                    with self.assertRaises(module.BackupError):
+                        self.app.backup()
+                    self.assertTrue(self.app.stage.exists())
+                else:
+                    self.app.backup()
+                    self.assertFalse(self.app.stage.exists())
+                self.assertTrue(archive.exists())
+
     def container(self, cid, name, running):
         return {'Id': cid, 'Config': {'Labels': {
                 'com.docker.compose.project': 'max-photos',

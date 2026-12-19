@@ -1,0 +1,9 @@
+[Unit]
+Description=Remove unused Docker build cache and dangling images older than seven days
+After=docker.service
+ConditionPathExists=/run/docker.sock
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker builder prune --all --force --filter until=168h
+ExecStart=/usr/bin/docker image prune --force --filter until=168h
