@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 from max_foto_backup import (
@@ -149,7 +150,22 @@ class YandexBackup:
     def manifest(self, snapshot):
         if not re.fullmatch('[a-f0-9]{64}', snapshot):
             raise BackupError('Expected full snapshot ID')
-        return json.loads(self.app.restic(['dump', snapshot, str(self.stage / 'manifest.json')]).stdout)
+        with tempfile.TemporaryFile(dir=self.root) as stream:
+            self.app.restic(['dump', snapshot, str(self.stage / 'manifest.json')], output=stream)
+            stream.seek(0)
+            return json.load(stream)
+
+    def check_uploaded_manifest(self, snapshot):
+        path = self.stage / 'manifest.json'
+        with tempfile.TemporaryFile(dir=self.root) as remote, path.open('rb') as local:
+            self.app.restic(['dump', snapshot, str(path)], output=remote)
+            remote.seek(0)
+            while True:
+                block = local.read(1024 * 1024)
+                if remote.read(1024 * 1024) != block:
+                    raise BackupError('Uploaded manifest mismatch')
+                if not block:
+                    break
 
     @staticmethod
     def chain(manifest):
@@ -249,23 +265,53 @@ class YandexBackup:
                     bytes=sum(v[0] for v in index.values()), changed=changed,
                     recovered_originals=previous.get('recovered_originals', []))
 
+    @staticmethod
+    def read_summary(events):
+        summary = None
+        for line in events:
+            if not line.startswith(b'{'):
+                continue
+            row = json.loads(line)
+            if row.get('message_type') == 'summary':
+                if summary is not None:
+                    raise BackupError('Multiple backup summaries')
+                summary = row
+        if not summary or not summary.get('snapshot_id'):
+            raise BackupError('Missing backup summary')
+        return summary
+
+    def recover_workspace(self):
+        # Only disposable isolated restores have this generated name. Never remove an upload.
+        for path in self.root.glob('verify-*'):
+            if (re.fullmatch(r'verify-[a-z0-9_]{8}', path.name) and not path.is_symlink()
+                    and path.is_dir() and not path.is_mount() and (path / '.restore-only').is_file()):
+                shutil.rmtree(path)
+        if self.stage.exists():
+            if self.stage.is_symlink() or not self.stage.is_dir() or self.stage.is_mount():
+                raise BackupError('Unsafe staging directory')
+            saved = self.root / ('interrupted-' + uuid.uuid4().hex)
+            self.stage.rename(saved)
+            print('Preserved interrupted staging in ' + saved.name, flush=True)
+
     def publish(self, manifest, started):
         atomic_json(self.stage / 'manifest.json', manifest)
-        result = self.app.restic(['backup', '--force', '--host', self.app.config['host'], '--tag',
-                                 self.candidate_tag, '--json', str(self.stage)])
-        summaries = [json.loads(line) for line in result.stdout.decode().splitlines()
-                     if line.startswith('{')]
-        summary, = [row for row in summaries if row.get('message_type') == 'summary']
+        # Restic progress may contain paths for every file. Never buffer the event log in RAM.
+        with tempfile.TemporaryFile(dir=self.root) as events:
+            self.app.restic(['backup', '--force', '--host', self.app.config['host'], '--tag',
+                             self.candidate_tag, '--json', str(self.stage)], output=events)
+            events.seek(0)
+            summary = self.read_summary(events)
         candidate = summary['snapshot_id']
         if not re.fullmatch('[a-f0-9]{8,64}', candidate):
             raise BackupError('Invalid candidate ID')
-        raw = self.app.restic(['dump', candidate, str(self.stage / 'manifest.json')]).stdout
-        if raw != (self.stage / 'manifest.json').read_bytes():
-            raise BackupError('Uploaded manifest mismatch')
+        self.check_uploaded_manifest(candidate)
         self.app.restic(['tag', '--remove', self.candidate_tag, '--add', self.tag, candidate])
         latest = self.snapshots()[-1]
-        if self.manifest(latest['id']) != manifest:
-            raise BackupError('Unexpected latest snapshot')
+        self.check_uploaded_manifest(latest['id'])
+        if manifest['mode'] == 'consolidated':
+            # Repacking a verified snapshot does not constitute a fresh Yandex download.
+            print(json.dumps({'consolidated': latest['id']}), flush=True)
+            return latest['id']
         status = {'success': True, 'started_at': started, 'finished_at': utcnow(),
                   'snapshot_id': latest['id'], 'files': manifest['files'], 'bytes': manifest['bytes'],
                   'data_added': summary.get('data_added'), 'sources': manifest['sources'],
@@ -295,9 +341,11 @@ class YandexBackup:
             if previous != json.loads((seed / 'manifest.json').read_text()):
                 raise BackupError('Migration source differs from Selectel')
             previous['index'] = json.loads((self.root / 'migration-index.json').read_text())
+        self.recover_workspace()
         self.stage.mkdir(mode=0o700)
         try:
             manifest = self.capture(self.discover(), previous, parents)
+            del previous
             self.publish(manifest, started)
         finally:
             shutil.rmtree(self.stage)
@@ -339,6 +387,7 @@ class YandexBackup:
             protected.add(row['id'])
             if manifest.get('mode') != 'consolidated':
                 daily += 1
+            del manifest
             if daily >= keep:
                 break
         ids = {row['id'] for row in rows}
@@ -350,9 +399,12 @@ class YandexBackup:
 
     def verify(self):
         started = utcnow()
+        self.recover_workspace()
         snapshot = self.snapshots()[-1]['id']
         with tempfile.TemporaryDirectory(prefix='verify-', dir=self.root) as temporary:
+            (Path(temporary) / '.restore-only').touch(mode=0o600)
             restored, manifest = self.restore(snapshot, Path(temporary) / 'data')
+            checked = len(manifest['sha256'])
             if self.chain(manifest):
                 # Reuse the verified restore as next week's base, with no second download.
                 manifest.update(mode='consolidated', parents=[], changed=0)
@@ -363,9 +415,10 @@ class YandexBackup:
                     self.publish(manifest, started)
                 finally:
                     shutil.rmtree(self.stage)
+                del manifest
                 self.prune()
         result = {'success': True, 'snapshot_id': snapshot,
-                  'verified_at': utcnow(), 'files_checked': len(manifest['sha256'])}
+                  'verified_at': utcnow(), 'files_checked': checked}
         atomic_json(self.app.state / 'yandex-last-verification.json', result)
         print(json.dumps(result), flush=True)
 

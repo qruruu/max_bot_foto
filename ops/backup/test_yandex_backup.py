@@ -27,6 +27,30 @@ class YandexArchiveTests(unittest.TestCase):
         self.archive = module.YandexBackup(self.app)
         self.sources = [{'id': 'default', 'token': 'secret-test-token', 'roots': ['PHOTOS']}]
 
+    def test_recover_preserves_upload_and_only_cleans_marked_restore(self):
+        a = self.archive
+        a.stage.mkdir()
+        (a.stage / 'original').write_bytes(b'photo')
+        scratch = a.root / 'verify-abcdefgh'
+        scratch.mkdir()
+        (scratch / '.restore-only').touch()
+        other = a.root / 'verify-12345678'
+        other.mkdir()
+        a.recover_workspace()
+        a.recover_workspace()
+        self.assertFalse(scratch.exists())
+        self.assertTrue(other.exists())
+        self.assertFalse(a.stage.exists())
+        self.assertEqual(next(a.root.glob('interrupted-*/original')).read_bytes(), b'photo')
+
+    def test_stream_summary_and_fail_closed(self):
+        summary = b'{"message_type":"summary","snapshot_id":"abc12345"}'
+        rows = (b'{"message_type":"status"}' if i < 5000 else summary for i in range(5001))
+        self.assertEqual(self.archive.read_summary(rows)['snapshot_id'], 'abc12345')
+        for events in ([], [summary, summary]):
+            with self.assertRaises(module.BackupError):
+                self.archive.read_summary(events)
+
     def test_configuration_cannot_escape_archive_or_select_entire_disk(self):
         for root in ('..', '.', '', '/personal', 'service/../personal', 'x:y', 'x\\y', 'a\nb'):
             with self.subTest(root=root), self.assertRaises(module.BackupError):
@@ -119,8 +143,8 @@ class YandexArchiveTests(unittest.TestCase):
         env = dict(PATH=os.environ['PATH'], RESTIC_PASSWORD=secrets.token_hex(),
                    RESTIC_REPOSITORY=str(self.state / 'repo'), HOME=str(self.state))
 
-        def restic(args):
-            return subprocess.run(['restic'] + args, env=env, stdout=subprocess.PIPE,
+        def restic(args, output=None):
+            return subprocess.run(['restic'] + args, env=env, stdout=output or subprocess.PIPE,
                                   check=True, timeout=120)
 
         restic(['init'])
@@ -141,7 +165,9 @@ class YandexArchiveTests(unittest.TestCase):
         m.update(parents=[base], mode='incremental', changed=1)
         a.publish(m, module.utcnow())
         shutil.rmtree(a.stage)
+        status = (self.state / 'yandex-last-success.json').read_bytes()
         a.verify()
+        self.assertEqual((self.state / 'yandex-last-success.json').read_bytes(), status)
         self.assertFalse(a.stage.exists())
         self.assertEqual(len(a.snapshots()), 3)
         restored, manifest = a.restore(a.snapshots()[-1]['id'], self.state / 'restored')
